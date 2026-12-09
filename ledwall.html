@@ -275,14 +275,17 @@ html.in-app header{display:none}html.in-app body{padding-top:0}
 
   <div class="card kOnly" id="koppelCard" hidden>
     <p class="h2">Reserveringssysteem</p>
-    <p class="note" style="margin-bottom:10px">Zet deze opdracht in één keer in je systeem: klant, conceptboeking (indoor/outdoor), offerte en werkbon met tekening. Nog een keer drukken werkt alles bij.</p>
+    <p class="note" style="margin-bottom:10px"><b>Alleen offerte maken:</b> klant + offerte, geen reservering. <b>Zet in reserveringssysteem:</b> klant, conceptboeking (indoor/outdoor), offerte en werkbon met tekening. Nog een keer drukken werkt alles bij.</p>
     <div class="row">
       <div class="field"><span class="lbl">Levering</span><input id="kStartTxt" readonly tabindex="-1" placeholder="vul datum evenement in"></div>
       <div class="field"><span class="lbl">Ophalen (einddatum)</span><input id="kEind" type="date"></div>
       <div class="field full"><span class="lbl">Evenement / type</span><input id="kEvent" placeholder="Bijv. bruiloft, beurs, festival"></div>
     </div>
     <div class="kav" id="kAvail"></div>
-    <button class="btn" type="button" id="kPush" style="width:100%;margin-top:12px">Zet in reserveringssysteem</button>
+    <div class="acts" style="margin-top:12px">
+      <button class="btn ghost" type="button" id="kOff">Alleen offerte maken</button>
+      <button class="btn" type="button" id="kPush">Zet in reserveringssysteem</button>
+    </div>
     <p id="kMsg"></p>
     <div class="klinks" id="kLinks"></div>
   </div>
@@ -798,7 +801,9 @@ function renderKoppel(){
     if(st.klant)b.push(`<button type="button" class="btn ghost" data-open="klant" data-id="${st.klant.id}">Klant: ${st.klant.naam.replace(/</g,"&lt;")}</button>`);
   }
   $("kLinks").innerHTML=b.join("");
-  $("kPush").textContent=b.length?"Bijwerken in reserveringssysteem":"Zet in reserveringssysteem";
+  const heeftBoeking=st&&(st.boekingen.indoor||st.boekingen.outdoor);
+  $("kPush").textContent=heeftBoeking?"Bijwerken in reserveringssysteem":"Zet in reserveringssysteem";
+  $("kOff").textContent=st&&st.offerte?"Alleen offerte bijwerken":"Alleen offerte maken";
 }
 function setKMsg(t,cls){const e=$("kMsg");e.textContent=t;e.className=cls||""}
 function svgJpg(r){return new Promise(res=>{
@@ -814,15 +819,16 @@ function techRegels(r){const w=r.w,p=r.p,D={v:"verticaal",h:"horizontaal"},S={bl
    "Processor: "+(r.units>1?r.units+"× ":"")+r.pr.name,
    "Stroom: gem. "+fmt(r.pAvg,2)+" kW / max "+fmt(r.pMax,2)+" kW ("+fmt(r.amp,1)+" A) · "+r.g16+"× 16A groep"+(r.g16>3?" of 32A 3-fase":""),
    "Gewicht: ca. "+fmt(r.kg)+" kg"]}
-async function pushNaarSysteem(){
+async function pushNaarSysteem(alleenOff){
   if(!API)return;
+  alleenOff=alleenOff===true;
   const P=periode(),m=m2PerType();
-  if(!P.start){setKMsg("Vul eerst 'Datum evenement' in bij Klant.","bad");$("kDatum").focus();return}
+  if(!P.start&&!alleenOff){setKMsg("Vul eerst 'Datum evenement' in bij Klant.","bad");$("kDatum").focus();return}
   if(!$("kNaam").value.trim()&&!$("kBedrijf").value.trim()&&!$("kPick").value){setKMsg("Vul een naam of bedrijf in, of kies een bestaande klant.","bad");$("kNaam").focus();return}
-  $("kPush").disabled=true;setKMsg("Bezig met opslaan…");
+  $("kPush").disabled=true;$("kOff").disabled=true;setKMsg("Bezig met opslaan…");
   try{
     saveJob(false,true);
-    const tek=[];for(const r of RS){const t=await svgJpg(r);if(t)tek.push(t)}
+    const tek=[];if(!alleenOff)for(const r of RS){const t=await svgJpg(r);if(t)tek.push(t)}
     const tot=m.indoor+m.outdoor||1,days=Math.max(1,+$("days").value||1);
     const pitches=[...new Set(RS.map(r=>{const m=String(r.p.name).match(/P\d+(?:[.,]\d+)?/i);return m?m[0].toUpperCase():"P"+fmt(r.pitch,2)}))].join(" / ");
     const use={};RS.forEach(x=>use[x.pk]=(use[x.pk]||0)+x.units);
@@ -830,16 +836,17 @@ async function pushNaarSysteem(){
       +"\n\nPeriode: "+dNL(P.start)+(P.eind!==P.start?" t/m "+dNL(P.eind):"")+" ("+days+" dag"+(days>1?"en":"")+")"
       +"\nProcessors totaal: "+Object.entries(use).map(([k,v])=>v+"× "+PROCS[k].name).join(", ")
       +"\nCalculator-opdracht: "+CUR.nr;
+    const perTxt=P.start?"Datum: "+dNL(P.start)+(P.eind!==P.start?" t/m "+dNL(P.eind):"")+($("kLoc").value.trim()?" · Locatie: "+$("kLoc").value.trim():"")+"\n\n":"";
     const spec=RS.map((r,i)=>(r.w.wName||"Scherm "+(i+1))+": "+specLines(r).map(l=>l[0]+" "+l[1]).join(" · ")).join("\n");
     const r0=RS[0],b=!!$("kBedrijf").value.trim();
     const res=await API.opslaan({
-      links:curLinks(),klantId:$("kPick").value||null,
+      links:curLinks(),klantId:$("kPick").value||null,alleenOfferte:alleenOff,
       klant:{naam:(b?$("kBedrijf").value:$("kNaam").value).trim(),contact:b?$("kNaam").value.trim():"",telefoon:$("kTel").value.trim(),email:$("kMail").value.trim(),
         straat:$("kAdres").value.trim(),postcode:$("kPc").value.trim(),plaats:$("kPlaats").value.trim()},
       start:P.start,eind:P.eind,evenement:$("kEvent").value.trim(),locatie:$("kLoc").value.trim(),
       notities:"Aangemaakt vanuit LED-wall calculator ("+CUR.nr+"). "+RS.length+" scherm"+(RS.length>1?"en":"")+": "+RS.map(r=>fmt(r.W,2)+"×"+fmt(r.H,2)+" m").join(", "),
       m2:m,huur:{indoor:PRICE.sub*m.indoor/tot,outdoor:PRICE.sub*m.outdoor/tot},
-      regels:PRICE.R,btw:21,opmerking:"Specificatie:\n"+spec+"\n\nStroomvoorziening en vrije opbouwruimte op locatie door opdrachtgever.",
+      regels:PRICE.R,btw:21,opmerking:perTxt+"Specificatie:\n"+spec+"\n\nStroomvoorziening en vrije opbouwruimte op locatie door opdrachtgever.",
       werkbon:{breedte:RS.length===1?Math.round(r0.W*100)/100:"",hoogte:RS.length===1?Math.round(r0.H*100)/100:"",pitch:pitches,aantal:RS.length,beschrijving:beschr,bedrag:Math.round(PRICE.sub*100)/100,tekeningen:tek}
     });
     if(!res||!res.ok){setKMsg((res&&res.msg)||"Opslaan lukte niet.","bad");return}
@@ -847,10 +854,11 @@ async function pushNaarSysteem(){
     if(res.links&&res.links.klantId)$("kPick").value=res.links.klantId;saveForm();
     setKMsg(res.msg,"ok");renderKoppel();
   }catch(e){setKMsg("Fout bij opslaan: "+(e&&e.message||e),"bad")}
-  finally{$("kPush").disabled=false}
+  finally{$("kPush").disabled=false;$("kOff").disabled=false}
 }
 if(API){
-  $("kPush").onclick=pushNaarSysteem;
+  $("kPush").onclick=()=>pushNaarSysteem(false);
+  $("kOff").onclick=()=>pushNaarSysteem(true);
   $("kLinks").addEventListener("click",e=>{const b=e.target.closest("[data-open]");if(b)API.open(b.dataset.open,b.dataset.id)});
   $("kPick").addEventListener("change",()=>{const id=$("kPick").value;if(!id)return;const k=API.klanten().find(x=>x.id===id);if(!k)return;
     if(k.contact){$("kNaam").value=k.contact;$("kBedrijf").value=k.naam}else{$("kNaam").value=k.naam;$("kBedrijf").value=""}

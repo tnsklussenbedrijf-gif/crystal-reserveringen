@@ -2433,6 +2433,32 @@ function lwVrijM2(scherm,start,eind,excl){
 }
 const lwR2=n=>Math.round((Number(n)||0)*100)/100;
 const lwNl=n=>lwR2(n).toLocaleString('nl-NL',{maximumFractionDigits:2});
+/* Alleen klant + offerte, zonder reservering (later kan de boeking er alsnog aan gekoppeld worden) */
+async function lwAlleenOfferte(p,L,kn){
+  if(!(p.regels||[]).length) return {ok:false,msg:'Er staan nog geen prijsregels in de calculator.'};
+  let k=(p.klantId&&klantById(p.klantId))||(L.klantId&&klantById(L.klantId))||null;
+  if(!k){ const mail=(kn.email||'').trim().toLowerCase(), nm=(kn.naam||'').trim().toLowerCase();
+    k=state.klanten.find(x=>(mail&&(x.email||'').trim().toLowerCase()===mail)||(nm&&(x.naam||'').trim().toLowerCase()===nm))||null; }
+  if(!k && !(kn.naam||'').trim()) return {ok:false,msg:'Vul een klantnaam of bedrijf in, of kies een bestaande klant.'};
+  if(!k){ k={ id:'k'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), naam:kn.naam.trim(), contact:kn.contact||'', telefoon:kn.telefoon||'',
+      email:kn.email||'', straat:kn.straat||'', postcode:kn.postcode||'', plaats:kn.plaats||'', kvk:'', btw:'', notities:'', aangemaakt:new Date().toISOString() };
+    state.klanten.push(k); }
+  else ['contact','telefoon','email','straat','postcode','plaats'].forEach(f=>{ if(!k[f] && kn[f]) k[f]=kn[f]; });
+  L.klantId=k.id;
+  const t=new Date().toISOString().slice(0,10);
+  let off=L.offerteId?state.offertes.find(x=>x.id===L.offerteId):null;
+  const offData={ klant:k.naam, email:k.email||kn.email||'', adres:klantAdres(k), kvk:k.kvk||'', btwnr:k.btw||'', btw:String(p.btw??21),
+    regels:(p.regels||[]).map(r=>({oms:r.oms,aantal:r.aantal,prijs:r.prijs})), opmerking:p.opmerking||'' };
+  if(off && off.status && off.status!=='concept'){ await sbUpsertKlant(k); await save();
+    return {ok:true,links:L,msg:`Offerte ${off.nummer} staat al op "${off.status}" en is niet aangepast.`}; }
+  if(off) Object.assign(off,offData);
+  else { off={ id:'o'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), nummer:nextOffNr(), datum:t,
+      geldig:new Date(Date.now()+30*864e5).toISOString().slice(0,10), status:'concept', ...offData, bookingId:null };
+    state.offertes.unshift(off); state.offerteNr=(state.offerteNr||OFFERTE_START)+1; }
+  L.offerteId=off.id;
+  await save(); await sbUpsertKlant(k); await sbUpsertOfferte(off);
+  return {ok:true,links:L,msg:`Offerte ${off.nummer} opgeslagen voor ${k.naam} (zonder reservering). Zegt de klant ja? Druk dan op "Zet in reserveringssysteem".`};
+}
 window.CSE_API={
   versie:1,
   klanten(){ return (state.klanten||[]).slice().sort((a,b)=>(a.naam||'').localeCompare(b.naam||'')).map(k=>({...k})); },
@@ -2458,6 +2484,7 @@ window.CSE_API={
     const L={...(p.links||{})}; L.boekingen={...(L.boekingen||{})};
     const kn=p.klant||{};
     const start=p.start, eind=(p.eind&&p.eind>=p.start)?p.eind:p.start;
+    if(p.alleenOfferte) return lwAlleenOfferte(p,L,kn);
     if(!start) return {ok:false,msg:'Vul eerst de datum van het evenement in.'};
     const m2={indoor:lwR2(p.m2&&p.m2.indoor), outdoor:lwR2(p.m2&&p.m2.outdoor)};
     const types=['indoor','outdoor'].filter(s=>m2[s]>0);
