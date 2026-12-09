@@ -290,6 +290,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg>
       Omzet
     </button>
+    <button data-view="ledwall">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M2 8.3h20M2 12.6h20M7 4v13M12 4v13M17 4v13M8 21h8M12 17v4"/></svg>
+      LED-wall calculator
+    </button>
     <button data-view="instellingen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       Instellingen
@@ -573,6 +577,7 @@ function closeMenu(){
 /* ---------- RENDER ROUTER ---------- */
 function render(){
   const m=document.getElementById('main');
+  if(activeView==='ledwall'){ if(!document.getElementById('lwFrame')) m.innerHTML=viewLedwall(); updateAanvraagBadge(); return; }
   if(activeView==='dashboard') m.innerHTML=viewDashboard();
   else if(activeView==='kalender') m.innerHTML=viewKalender();
   else if(activeView==='boekingen') m.innerHTML=viewBoekingen();
@@ -1258,7 +1263,7 @@ function openDetail(id){
 
   // FINANCIEEL OVERZICHT
   const fct = r.factuurId ? state.facturen.find(x=>x.id===r.factuurId) : null;
-  const off = r.offerteId ? state.offertes.find(x=>x.id===r.offerteId) : null;
+  const off = (r.offerteId ? state.offertes.find(x=>x.id===r.offerteId) : null) || state.offertes.find(x=>x.bookingId===r.id) || null;
   let factuurTot=0;
   if(fct){ let s=0; (fct.regels||[]).forEach(x=>s+=(parseFloat(x.aantal)||0)*(parseFloat(x.prijs)||0)); factuurTot=s*(1+(parseFloat(fct.btw)||0)/100); }
   const huur=r.huurprijs||0;
@@ -1594,6 +1599,7 @@ function buildSheet(wb){
         <tr><th>Pixel pitch</th><th>Afmeting</th><th class="num">m²</th><th class="num">Aantal</th></tr>
         <tr><td>${wbEsc(v('pitch'))||'—'}</td><td>${(!isNaN(b)&&!isNaN(h))?`${b} × ${h} m`:'—'}</td><td class="num">${isNaN(m2)?'—':m2.toLocaleString('nl-NL',{maximumFractionDigits:2})}</td><td class="num">${v('aantal')||'1'}</td></tr>
       </table>
+      ${(wb.tekeningen||[]).length?`<div class="bt">Tekening</div>${wb.tekeningen.map(t=>`<img src="${t}" alt="Tekening LED-wall" style="display:block;width:100%;border:1px solid #e9eff3;border-radius:7px;margin-bottom:12px">`).join('')}`:''}
       <div class="bt">Omschrijving werkzaamheden</div>
       <div class="descr">${wbEsc(v('beschrijving')).replace(/\n/g,'<br>')||'—'}</div>
       ${totalsHtml}
@@ -1606,7 +1612,8 @@ function buildSheet(wb){
   </div>`;
 }
 
-function wbCollect(){ const o={id:currentWbId, sig:wbSig}; WBFIELDS.forEach(f=>o[f]=document.getElementById('wb_'+f).value); return o; }
+function wbCollect(){ const o={id:currentWbId, sig:wbSig}; WBFIELDS.forEach(f=>o[f]=document.getElementById('wb_'+f).value);
+  const ex=currentWbId&&state.werkbonnen.find(x=>x.id===currentWbId); if(ex&&ex.tekeningen) o.tekeningen=ex.tekeningen; return o; }
 function wbRender(){ const p=document.getElementById('wbPreview'); if(p) p.innerHTML=buildSheet(wbCollect()); }
 function wbKlantKies(id){
   const k=klantById(id); if(!k) return;
@@ -2208,6 +2215,7 @@ function offerteVoorBoeking(id){
   const r=state.reserveringen.find(x=>x.id===id); if(!r)return;
   if(typeof closeDetail==='function') closeDetail();
   if(r.offerteId && state.offertes.find(x=>x.id===r.offerteId)){ openOfferte(r.offerteId); return; }
+  { const ob=state.offertes.find(x=>x.bookingId===r.id); if(ob){ openOfferte(ob.id); return; } }
   openOfferte(null);
   const k=r.klantId?state.klanten.find(x=>x.id===r.klantId):null;
   document.getElementById('off_klant').value=(k&&k.naam)||r.klantnaam||'';
@@ -2410,6 +2418,112 @@ async function sendMail(to, subject, html, label, attachments){
   }catch(e){ console.error(e); toast('Versturen mislukt — netwerkfout'); return false; }
 }
 
+
+/* ================= KOPPELING LED-WALL CALCULATOR =================
+   De calculator (ledwall.html) draait in een iframe en praat via window.CSE_API met deze app. */
+function viewLedwall(){
+  return `<div class="topbar"><div><h2>LED-wall calculator</h2><p>Teken het scherm, reken de prijs uit en zet het met één knop in boeking, offerte, werkbon en klanten</p></div></div>
+    <iframe id="lwFrame" src="ledwall.html" title="LED-wall calculator" style="display:block;width:100%;height:85vh;border:0;border-radius:16px;background:transparent"></iframe>`;
+}
+function lwVrijM2(scherm,start,eind,excl){
+  const ex=excl||[];
+  const used=state.reserveringen.filter(r=>ex.indexOf(r.id)<0 && r.scherm===scherm && r.status!=='geannuleerd' && overlap(start,eind,r.start,r.eind))
+    .reduce((s,r)=>s+bookingM2(r),0);
+  return Math.round((schermTotaal(scherm)-used)*100)/100;
+}
+const lwR2=n=>Math.round((Number(n)||0)*100)/100;
+const lwNl=n=>lwR2(n).toLocaleString('nl-NL',{maximumFractionDigits:2});
+window.CSE_API={
+  versie:1,
+  klanten(){ return (state.klanten||[]).slice().sort((a,b)=>(a.naam||'').localeCompare(b.naam||'')).map(k=>({...k})); },
+  totaal(s){ return schermTotaal(s); },
+  vrij(scherm,start,eind,excl){ return lwVrijM2(scherm,start,eind||start,excl); },
+  status(links){
+    const L=links||{}, b=L.boekingen||{}, o={};
+    ['indoor','outdoor'].forEach(s=>{ const r=b[s]&&state.reserveringen.find(x=>x.id===b[s]); if(r) o[s]={id:r.id,status:r.status,borg:r.borgStatus}; });
+    const off=L.offerteId&&state.offertes.find(x=>x.id===L.offerteId);
+    const wb=L.werkbonId&&state.werkbonnen.find(x=>x.id===L.werkbonId);
+    const k=L.klantId&&klantById(L.klantId);
+    return { boekingen:o, offerte:off?{id:off.id,nummer:off.nummer,status:off.status||'concept'}:null,
+      werkbon:wb?{id:wb.id,nummer:wb.nummer}:null, klant:k?{id:k.id,naam:k.naam}:null };
+  },
+  resize(h){ const f=document.getElementById('lwFrame'); if(f) f.style.height=Math.max(500,Math.ceil(h)+4)+'px'; },
+  open(type,id){
+    if(type==='boeking') openDetail(id);
+    else if(type==='offerte') openOfferte(id);
+    else if(type==='werkbon') openWerkbon(id);
+    else if(type==='klant') openKlantDetail(id);
+  },
+  async opslaan(p){
+    const L={...(p.links||{})}; L.boekingen={...(L.boekingen||{})};
+    const kn=p.klant||{};
+    const start=p.start, eind=(p.eind&&p.eind>=p.start)?p.eind:p.start;
+    if(!start) return {ok:false,msg:'Vul eerst de datum van het evenement in.'};
+    const m2={indoor:lwR2(p.m2&&p.m2.indoor), outdoor:lwR2(p.m2&&p.m2.outdoor)};
+    const types=['indoor','outdoor'].filter(s=>m2[s]>0);
+    if(!types.length) return {ok:false,msg:'Er staat geen LED-oppervlak in de calculator.'};
+    // klant zoeken of aanmaken
+    let k=(p.klantId&&klantById(p.klantId))||(L.klantId&&klantById(L.klantId))||null;
+    if(!k){ const mail=(kn.email||'').trim().toLowerCase(), nm=(kn.naam||'').trim().toLowerCase();
+      k=state.klanten.find(x=>(mail&&(x.email||'').trim().toLowerCase()===mail)||(nm&&(x.naam||'').trim().toLowerCase()===nm))||null; }
+    if(!k && !(kn.naam||'').trim()) return {ok:false,msg:'Vul een klantnaam of bedrijf in, of kies een bestaande klant.'};
+    // capaciteit controleren vóór er iets wordt opgeslagen
+    const excl=Object.values(L.boekingen).filter(Boolean);
+    for(const s of types){ const v=lwVrijM2(s,start,eind,excl);
+      if(m2[s]>v+0.001) return {ok:false,msg:`Niet genoeg ${s==='indoor'?'indoor':'outdoor'} vrij: nog ${lwNl(v)} m² van ${lwNl(schermTotaal(s))} m² op deze datums. Je vraagt ${lwNl(m2[s])} m².`}; }
+    // 1. klant
+    if(!k){ k={ id:'k'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), naam:kn.naam.trim(), contact:kn.contact||'', telefoon:kn.telefoon||'',
+      email:kn.email||'', straat:kn.straat||'', postcode:kn.postcode||'', plaats:kn.plaats||'', kvk:'', btw:'', notities:'', aangemaakt:new Date().toISOString() };
+      state.klanten.push(k); }
+    else ['contact','telefoon','email','straat','postcode','plaats'].forEach(f=>{ if(!k[f] && kn[f]) k[f]=kn[f]; });
+    L.klantId=k.id;
+    const tel=k.telefoon||kn.telefoon||'', mail=k.email||kn.email||'';
+    // 2. boekingen (één per scherm)
+    const geraakt=[];
+    for(const s of ['indoor','outdoor']){
+      let r=L.boekingen[s]?state.reserveringen.find(x=>x.id===L.boekingen[s]):null;
+      if(!(m2[s]>0)){ if(r && r.status!=='geannuleerd' && r.status!=='afgerond'){ r.status='geannuleerd'; geraakt.push(r); } continue; }
+      const data={ scherm:s, start, eind, klantnaam:k.naam, klantId:k.id, m2:m2[s], telefoon:tel, email:mail,
+        huurprijs:lwR2(p.huur&&p.huur[s]), evenement:p.evenement||'LED-wall', locatie:p.locatie||'', notities:p.notities||'' };
+      if(r){ Object.assign(r,data); if(r.status==='geannuleerd') r.status='concept'; }
+      else { r={ id:uid(), ...data, status:'concept', borgStatus:'openstaand', betaling:'open', werkbonId:null, factuurId:null, aangemaakt:new Date().toISOString() };
+        state.reserveringen.push(r); }
+      L.boekingen[s]=r.id; geraakt.push(r);
+    }
+    const hoofd=L.boekingen[types[0]];
+    const t=new Date().toISOString().slice(0,10);
+    // 3. offerte (alleen bijwerken zolang hij nog concept is)
+    let off=L.offerteId?state.offertes.find(x=>x.id===L.offerteId):null, offNote='';
+    const offData={ klant:k.naam, email:mail, adres:klantAdres(k), kvk:k.kvk||'', btwnr:k.btw||'', btw:String(p.btw??21),
+      regels:(p.regels||[]).map(r=>({oms:r.oms,aantal:r.aantal,prijs:r.prijs})), opmerking:p.opmerking||'' };
+    if(off && off.status && off.status!=='concept'){ offNote=` Offerte ${off.nummer} staat op "${off.status}" en is niet aangepast.`; }
+    else if(off){ Object.assign(off,offData); off.bookingId=hoofd; }
+    else { off={ id:'o'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), nummer:nextOffNr(), datum:t,
+        geldig:new Date(Date.now()+30*864e5).toISOString().slice(0,10), status:'concept', ...offData, bookingId:hoofd };
+      state.offertes.unshift(off); state.offerteNr=(state.offerteNr||OFFERTE_START)+1; }
+    L.offerteId=off.id;
+    // 4. werkbon (handtekening, op-/afbouwtijden blijven staan)
+    const w=p.werkbon||{};
+    let wb=L.werkbonId?state.werkbonnen.find(x=>x.id===L.werkbonId):null;
+    const wbData={ klant:k.naam, tel, email:mail, adres:klantAdres(k), breedte:String(w.breedte??''), hoogte:String(w.hoogte??''),
+      pitch:w.pitch||'', aantal:String(w.aantal??1), locatie:p.locatie||'', eventdatum:start, beschrijving:w.beschrijving||'',
+      bedrag:String(w.bedrag??''), btw:String(p.btw??21), tekeningen:w.tekeningen||[] };
+    if(wb) Object.assign(wb,wbData);
+    else { wb={ id:'wb'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), nummer:nextWbNr(), datum:t, akkoorddatum:t,
+        opbouw:'', afbouw:'', ondertekenaar:'', sig:'', ...wbData };
+      state.werkbonnen.unshift(wb); state.werkbonNr=(state.werkbonNr||0)+1; }
+    wb.bookingId=hoofd; L.werkbonId=wb.id;
+    geraakt.forEach(r=>{ if(r.status!=='geannuleerd'){ r.offerteId=off.id; r.werkbonId=wb.id; } });
+    // 5. wegschrijven
+    await save();
+    await sbUpsertKlant(k);
+    for(const r of geraakt) await sbUpsertReservering(r);
+    await sbUpsertOfferte(off);
+    await sbUpsertWerkbon(wb);
+    updateAanvraagBadge();
+    return { ok:true, links:L, msg:`Opgeslagen: ${types.map(s=>(s==='indoor'?'indoor ':'outdoor ')+lwNl(m2[s])+' m²').join(' + ')}, offerte ${off.nummer}, werkbon ${wb.nummer}.`+offNote };
+  }
+};
 
 /* ---------- INIT ---------- */
 function setDbStatus(){
