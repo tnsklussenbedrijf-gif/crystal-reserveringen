@@ -285,7 +285,7 @@
     </button>
     <button data-view="offertes">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13l2 2 4-4"/></svg>
-      Offertes
+      Offertes<span id="offerteBadge" style="display:none;background:var(--green);color:#fff;font-size:11px;font-weight:700;border-radius:10px;padding:1px 7px;margin-left:8px"></span>
     </button>
     <button data-view="facturen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
@@ -962,7 +962,44 @@ async function sbUpsertWerkbon(w){ if(!sb)return; try{ const {id,bookingId,...da
 async function sbDeleteWerkbon(id){ if(!sb)return; try{ await sb.from('werkbonnen').delete().eq('id',id); }catch(e){ console.error(e); } }
 async function sbUpsertFactuur(fct){ if(!sb)return; try{ await sb.from('facturen').upsert({ id:fct.id, booking_id:fct.bookingId||null, data:{...fct} }); }catch(e){ console.error(e); } }
 async function sbDeleteFactuur(id){ if(!sb)return; try{ await sb.from('facturen').delete().eq('id',id); }catch(e){ console.error(e); } }
-async function sbUpsertOfferte(off){ if(!sb)return; try{ await sb.from('offertes').upsert({ id:off.id, booking_id:off.bookingId||null, data:{...off} }); }catch(e){ console.error(e); } }
+async function sbUpsertOfferte(off){ if(!sb)return false; try{
+  /* Heeft de klant intussen akkoord gegeven? Dan nooit terugzetten met een oudere versie. */
+  try{ const r=await sb.from('offertes').select('data').eq('id',off.id).maybeSingle();
+    const d=r&&r.data&&r.data.data;
+    if(d && d.status==='akkoord' && off.status!=='akkoord'){
+      const l=state.offertes.find(x=>x.id===off.id), vers={...d, id:off.id, bookingId:off.bookingId||null};
+      if(l) Object.keys(l).forEach(k=>delete l[k]), Object.assign(l,vers); else Object.assign(off,vers);
+      localSave(); toast('Offerte '+(d.nummer||'')+' is al akkoord gegeven door de klant — niet aangepast'); updateAanvraagBadge(); return false; }
+    if(d && d.status==='akkoord' && !off.akkoordNaam){ off.akkoordNaam=d.akkoordNaam; off.akkoordDatum=d.akkoordDatum; }
+  }catch(e){ console.warn('akkoord-controle',e); }
+  await sb.from('offertes').upsert({ id:off.id, booking_id:off.bookingId||null, data:{...off} }); return true; }catch(e){ console.error(e); return false; } }
+/* Nieuwe gegevens ophalen zonder herladen (akkoord van klanten, facturen van de server, aanvragen) */
+let verversBezig=false, laatsteVervers=0;
+async function verversVanDatabase(forceer){
+  if(!sb || verversBezig || document.hidden) return;
+  if(!forceer && Date.now()-laatsteVervers<15000) return;
+  verversBezig=true; laatsteVervers=Date.now();
+  try{
+    const oud={}; (state.offertes||[]).forEach(o=>oud[o.id]=o.status);
+    const [off,fa,re]=await Promise.all([ sb.from('offertes').select('*'), sb.from('facturen').select('*'), sb.from('reserveringen').select('*') ]);
+    let iets=false;
+    if(off && !off.error && Array.isArray(off.data)){ state.offertes=off.data.map(x=>({ ...(x.data||{}), id:x.id, bookingId:x.booking_id })); iets=true; }
+    if(fa && !fa.error && Array.isArray(fa.data)){ state.facturen=fa.data.map(x=>({ ...(x.data||{}), id:x.id, bookingId:x.booking_id })); iets=true; }
+    if(re && !re.error && Array.isArray(re.data)){
+      const lok={}; (state.reserveringen||[]).forEach(r=>lok[r.id]=r);
+      state.reserveringen=re.data.map(x=>{ const n=rowToR(x), o=lok[x.id]; if(o){ if(o.offerteId) n.offerteId=o.offerteId; if(o.factuurId) n.factuurId=o.factuurId; } return n; }); iets=true; }
+    if(!iets) return;
+    localSave();
+    const nieuw=(state.offertes||[]).filter(o=>o.status==='akkoord' && oud[o.id] && oud[o.id]!=='akkoord');
+    nieuw.forEach(o=>toast('✓ '+(o.akkoordNaam||o.klant||'Klant')+' heeft offerte '+(o.nummer||'')+' akkoord gegeven'));
+    const overlayOpen=!!document.querySelector('.overlay.show');
+    if(!overlayOpen && activeView!=='ledwall') render(); else updateAanvraagBadge();
+  }catch(e){ console.warn('verversen',e); }
+  finally{ verversBezig=false; }
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) verversVanDatabase(); });
+window.addEventListener('focus',()=>verversVanDatabase());
+setInterval(()=>verversVanDatabase(),60000);
 async function sbDeleteOfferte(id){ if(!sb)return; try{ await sb.from('offertes').delete().eq('id',id); }catch(e){ console.error(e); } }
 
 /* ===== KLANT-KIEZER (dropdown met je klantenlijst, herbruikbaar) ===== */
@@ -1052,7 +1089,14 @@ function nieuweAanvragen(){
   return (state.reserveringen||[]).filter(r=> isWebAanvraag(r) && r.status!=='geannuleerd' && gezien.indexOf(r.id)<0)
     .sort((a,b)=>(b.id||'').localeCompare(a.id||''));
 }
+function akkGezien(){ try{ return JSON.parse(localStorage.getItem('cse_akk_gezien')||'[]'); }catch(e){ return []; } }
+function nieuweAkkoorden(){
+  const g=akkGezien(), grens=Date.now()-14*864e5;
+  return (state.offertes||[]).filter(o=>o.status==='akkoord' && g.indexOf(o.id)<0 && (!o.akkoordDatum || new Date(o.akkoordDatum).getTime()>grens));
+}
+function markeerAkkoordGezien(id){ const g=akkGezien(); if(g.indexOf(id)<0){ g.push(id); try{ localStorage.setItem('cse_akk_gezien',JSON.stringify(g.slice(-300))); }catch(e){} } updateAanvraagBadge(); }
 function updateAanvraagBadge(){
+  { const ob=document.getElementById('offerteBadge'); if(ob){ const n=nieuweAkkoorden().length; ob.textContent=n?('✓ '+n):''; ob.style.display=n?'inline-block':'none'; } }
   const b=document.getElementById('boekingBadge'); if(!b) return;
   const n=nieuweAanvragen().length;
   if(n>0){ b.textContent=n; b.style.display='inline-block'; } else { b.style.display='none'; }
@@ -2672,6 +2716,7 @@ function fillOffForm(off){
   const lb=document.getElementById('offLwBtn'); if(lb) lb.style.display=(off.ledwall&&off.ledwall.walls)?'':'none';
 }
 function openOfferte(offId){
+  if(offId){ const oa=state.offertes.find(x=>x.id===offId); if(oa&&oa.status==='akkoord') markeerAkkoordGezien(offId); }
   document.getElementById('offOverlay').classList.add('show');
   offExtraBijlagen=[]; offBijlagenRender(); offProductPickerRender();
   if(offId){ const off=state.offertes.find(x=>x.id===offId); if(off){ currentOffId=off.id; offLinkBooking=off.bookingId||null; fillOffForm(off); return; } }
@@ -2752,7 +2797,10 @@ async function offMail(){
   if(vw&&vwAuto) bijlagen.push({ filename:vw.filename||'Algemene-voorwaarden.pdf', content:vw.content });
   for(const b of offExtraBijlagen) bijlagen.push(b);
   const ok=await sendMail(to, `Offerte ${data.nummer} — Crystal Screen Events`, html, 'Offerte', bijlagen);
-  if(ok){ offExtraBijlagen=[]; offBijlagenRender(); }
+  if(ok){ offExtraBijlagen=[]; offBijlagenRender();
+    const o=state.offertes.find(x=>x.id===currentOffId);
+    if(o && (!o.status || o.status==='concept')){ o.status='verstuurd'; const st=document.getElementById('off_status'); if(st) st.value='verstuurd';
+      await save(); await sbUpsertOfferte(o); if(activeView==='offertes') render(); } }
 }
 
 /* Maak een €500 aanbetalingsfactuur vanuit deze offerte */
