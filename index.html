@@ -2613,6 +2613,10 @@ function offOverlayHtml(){
           <div class="grid2" style="margin-top:16px">${f('btw','BTW %','number')}<div class="fld"><label>Status</label><input id="off_status" value="concept" readonly style="opacity:.7"></div></div>
           <div class="fld"><label>Opmerking</label><textarea id="off_opmerking" oninput="offRender()"></textarea></div>
           <div class="fld" style="border-top:1px solid var(--border);padding-top:14px">
+            <div id="offLwPdfWrap" style="display:none;margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card2)">
+              <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;cursor:pointer"><input type="checkbox" id="offLwPdf" checked style="margin-top:3px"> LED-wall specificatie meesturen <span style="font-weight:400;color:var(--muted)">(PDF met tekening per scherm, specificaties en aansluitschema)</span></label>
+              <button type="button" class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="offLwPdfBekijk()">Bekijk specificatie-PDF</button>
+            </div>
             <label>Extra bijlagen meesturen (optioneel)</label>
             <input type="file" id="offBijlInput" multiple onchange="bijlagenToevoegen(this,offExtraBijlagen,offBijlagenRender)" style="font-size:12px;width:100%">
             <div id="offBijlagenLijst" style="margin-top:10px"></div>
@@ -2699,6 +2703,16 @@ function offKlantKies(id){
   set('klant',k.naam); set('email',k.email); set('adres',klantAdres(k)); set('kvk',k.kvk); set('btwnr',k.btw);
   offRender();
 }
+async function offLwPdfBekijk(){
+  const rec=currentOffId&&state.offertes.find(x=>x.id===currentOffId);
+  if(!rec||!rec.ledwall||!LW){ toast('Deze offerte heeft geen LED-wall tekening'); return; }
+  const w=window.open('','_blank'); toast('Specificatie wordt gemaakt…');
+  const sp=await LW.pdfVoorOfferte(rec);
+  if(!sp){ if(w) w.close(); toast('PDF maken lukte niet'); return; }
+  const bin=atob(sp.content), arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+  const url=URL.createObjectURL(new Blob([arr],{type:'application/pdf'}));
+  if(w) w.location.href=url; else window.open(url,'_blank');
+}
 function offNaarCalculator(){
   const off=currentOffId&&state.offertes.find(x=>x.id===currentOffId);
   if(!off||!off.ledwall||!LW){ toast('Deze offerte heeft geen LED-wall tekening'); return; }
@@ -2714,6 +2728,8 @@ function fillOffForm(off){
   offRegels = (off.regels && off.regels.length) ? off.regels.map(r=>({...r})) : [{oms:'',aantal:1,prijs:0}];
   offRenderRegels(); offRender();
   const lb=document.getElementById('offLwBtn'); if(lb) lb.style.display=(off.ledwall&&off.ledwall.walls)?'':'none';
+  const lp=document.getElementById('offLwPdfWrap'); if(lp) lp.style.display=(off.ledwall&&off.ledwall.walls)?'':'none';
+  const lc=document.getElementById('offLwPdf'); if(lc) lc.checked=true;
 }
 function openOfferte(offId){
   if(offId){ const oa=state.offertes.find(x=>x.id===offId); if(oa&&oa.status==='akkoord') markeerAkkoordGezien(offId); }
@@ -2779,9 +2795,12 @@ async function offMail(){
   const co=state.bedrijf||BEDRIJF_DEFAULT;
   toast('Offerte-PDF wordt gemaakt…');
   const pdf=await maakPdfBase64(buildOfferte(data));
+  let lwSpec=null;
+  { const rec=state.offertes.find(x=>x.id===currentOffId), cb=document.getElementById('offLwPdf');
+    if(rec && rec.ledwall && LW && cb && cb.checked){ toast('LED-wall specificatie wordt gemaakt…'); try{ lwSpec=await LW.pdfVoorOfferte(rec); }catch(e){ console.error(e); } } }
   const html=`<div style="font-family:Arial,sans-serif;color:#1a2030;font-size:14px;line-height:1.5">
     <p>Beste ${wbEsc(data.klant)||'klant'},</p>
-    <p>Bedankt voor uw aanvraag bij Crystal Screen Events. In de bijlage vindt u onze offerte met nummer <b>${wbEsc(data.nummer)}</b> als PDF.</p>
+    <p>Bedankt voor uw aanvraag bij Crystal Screen Events. In de bijlage vindt u onze offerte met nummer <b>${wbEsc(data.nummer)}</b> als PDF.</p>${lwSpec?'<p>Daarnaast vindt u in de bijlage de technische specificatie van de LED-wall, met tekening en aansluitschema.</p>':''}
     <p>Voor reservering vragen wij een aanbetaling van €500. Zonder aanbetaling kunnen wij de datum helaas niet reserveren. Het restbedrag dient uiterlijk 1 dag vóór het event op onze rekening te staan.</p>
     <div style="text-align:center;margin:28px 0">
       <a href="https://tnsklussenbedrijf-gif.github.io/crystal-reserveringen/akkoord.html?id=${currentOffId}" style="display:inline-block;background:#16A571;color:#fff;text-decoration:none;padding:14px 32px;border-radius:10px;font-weight:bold;font-size:15px">✓ Offerte bekijken & akkoord geven</a>
@@ -2792,6 +2811,7 @@ async function offMail(){
   const att=pdf?{ filename:`Offerte-${(data.nummer||'').replace(/[^A-Za-z0-9-]/g,'')}.pdf`, content:pdf }:null;
   const bijlagen=[];
   if(att) bijlagen.push(att);
+  if(lwSpec) bijlagen.push(lwSpec);
   const vw=state.bedrijf&&state.bedrijf.voorwaarden;
   const vwAuto=!state.bedrijf||state.bedrijf.voorwaardenAuto!==false;
   if(vw&&vwAuto) bijlagen.push({ filename:vw.filename||'Algemene-voorwaarden.pdf', content:vw.content });
@@ -3082,7 +3102,7 @@ const WRAP=SH.getElementById('lwWrap');
 const APPTOAST=t=>window.toast(t);
 let LINK=null; try{ LINK=JSON.parse(localStorage.getItem('cse_link')||'null'); }catch(e){}
 const LINKNR=()=>{ try{ const o=LINK&&LINK.offerteId&&state.offertes.find(x=>x.id===LINK.offerteId); return o?o.nummer:''; }catch(e){ return ''; } };
-let panelT=null;
+let panelT=null, SPECMODE=false;
 const PANELSYNC=c=>{ state.lwPanels=JSON.parse(JSON.stringify(c||[])); clearTimeout(panelT); panelT=setTimeout(()=>save(),600); };
 const DEFAULTS=[
  {id:"d1",name:"P2.6 Indoor",type:"Indoor",w:500,h:500,px:192,py:192,kg:7.5,avg:55,max:160,nits:900,stock:0,demo:1},
@@ -3373,7 +3393,7 @@ const LIGHT={"--bg":"#ffffff","--panel":"#ffffff","--ink":"#141a24","--muted":"#
 const svgPng=r=>new Promise(res=>{
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="1800" height="840"><rect width="900" height="420" fill="#fff"/>${draw(r,LIGHT)}</svg>`;
   const img=new Image();
-  img.onload=()=>{const cv=document.createElement("canvas");cv.width=1800;cv.height=840;cv.getContext("2d").drawImage(img,0,0);res(cv.toDataURL("image/png"))};
+  img.onload=()=>{const cv=document.createElement("canvas");cv.width=1800;cv.height=840;cv.getContext("2d").drawImage(img,0,0);res(cv.toDataURL("image/jpeg",0.86))};
   img.onerror=()=>res(null);img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 });
 let LOGO=null,LOGO_R=103/835;
@@ -3388,8 +3408,8 @@ async function makePdf(){
   const need=h=>{if(y+h>280){d.addPage();head();y=16}};
   head();
   const logo=await logoData();
-  if(logo)d.addImage(logo,"PNG",15,9,70,70*LOGO_R);
-  d.setFont("helvetica","bold");d.setFontSize(18);d.setTextColor(...ink);d.text("Offerte LED-wall",15,logo?28:20);
+  if(logo){const lh=Math.min(70*LOGO_R,11);d.addImage(logo,"PNG",15,7,lh/LOGO_R,lh)};
+  d.setFont("helvetica","bold");d.setFontSize(18);d.setTextColor(...ink);d.text(SPECMODE?"Technische specificatie LED-wall":"Offerte LED-wall",15,logo?28:20);
   d.setFont("helvetica","normal");d.setFontSize(9);d.setTextColor(...mut);
   d.text(["Crystal Screen Events","Romeinenweg 47 G, 5349 AL Oss","06 31 33 31 19 · info@crystalscreenevents.nl","KvK 99944529"],195,14,{align:"right"});
   d.text("Nummer: "+num+"   ·   Datum: "+new Date().toLocaleDateString("nl-NL"),15,logo?34:27);
@@ -3404,7 +3424,7 @@ async function makePdf(){
     const r=RS[i],sp=specLines(r);
     need(98+sp.length*5.4);
     d.setFont("helvetica","bold");d.setFontSize(12);d.setTextColor(...ink);d.text(r.w.wName||"Scherm "+(i+1),15,y);d.setFont("helvetica","normal");y+=3;
-    const png=await svgPng(r);if(png){d.addImage(png,"PNG",15,y,180,84);y+=88}
+    const png=await svgPng(r);if(png){d.addImage(png,"JPEG",15,y,180,84);y+=88}
     d.setFontSize(10);
     sp.forEach(([a,b])=>{d.setTextColor(...mut);d.text(a,15,y);d.setTextColor(...ink);d.text(b,55,y);y+=5.4});
     y+=6;
@@ -3425,9 +3445,9 @@ async function makePdf(){
     d.addPage();head();
     d.setFont("helvetica","bold");d.setFontSize(16);d.setTextColor(...ink);d.text("Aansluitschema",15,18);d.setFont("helvetica","normal");
     const sc=drawSchema(PLAN,LIGHT);
-    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/png"))};img.onerror=()=>res(null);
+    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/jpeg",0.86))};img.onerror=()=>res(null);
       img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(sc.svg.replace('style="width:100%;height:auto;display:block"','width="'+sc.VW+'" height="'+sc.H+'"'))});
-    if(png){let w=180,h=w*sc.H/sc.VW;if(h>258){h=258;w=h*sc.VW/sc.H}d.addImage(png,"PNG",(210-w)/2,24,w,h)}
+    if(png){let w=180,h=w*sc.H/sc.VW;if(h>258){h=258;w=h*sc.VW/sc.H}d.addImage(png,"JPEG",(210-w)/2,24,w,h)}
   }
   const pages=d.getNumberOfPages();
   for(let pg=1;pg<=pages;pg++){d.setPage(pg);d.setFontSize(8);d.setTextColor(...mut);d.text("Geldig 14 dagen. Stroomvoorziening en vrije opbouwruimte op locatie door opdrachtgever.",15,289);d.text(pg+"/"+pages,195,289,{align:"right"})}
@@ -3675,7 +3695,7 @@ async function makeCrewPdf(){
   const head=()=>{d.setFillColor(...blue);d.rect(0,0,210,4,"F")};
   let y=0;const need=h=>{if(y+h>282){d.addPage();head();y=16}};
   head();
-  const logo=await logoData();if(logo)d.addImage(logo,"PNG",15,9,60,60*LOGO_R);
+  const logo=await logoData();if(logo){const lh=Math.min(60*LOGO_R,10);d.addImage(logo,"PNG",15,7,lh/LOGO_R,lh)};
   d.setFont("helvetica","bold");d.setFontSize(18);d.setTextColor(...ink);d.text("Opbouw & paklijst",15,logo?27:20);
   d.setFont("helvetica","normal");d.setFontSize(9);d.setTextColor(...mut);
   d.text("Opdracht "+num+"  ·  "+[$("kNaam").value||$("kBedrijf").value,$("kTel").value].filter(Boolean).join("  ·  "),15,logo?33:27);
@@ -3694,12 +3714,12 @@ async function makeCrewPdf(){
   // tekeningen
   for(let i=0;i<RS.length;i++){const r=RS[i];need(96);y+=4;
     d.setFont("helvetica","bold");d.setFontSize(12);d.setTextColor(...ink);d.text((r.w.wName||"Scherm "+(i+1))+"  -  "+r.nx+"x"+r.ny+" panelen, "+fmt(r.W,2)+" x "+fmt(r.H,2)+" m",15,y);y+=2;
-    const png=await svgPng(r);if(png){d.addImage(png,"PNG",15,y,180,84);y+=88}}
+    const png=await svgPng(r);if(png){d.addImage(png,"JPEG",15,y,180,84);y+=88}}
   // schema
   if(PLAN){const sc=drawSchema(PLAN,LIGHT);
-    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/png"))};img.onerror=()=>res(null);
+    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/jpeg",0.86))};img.onerror=()=>res(null);
       img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(sc.svg.replace('style="width:100%;height:auto;display:block"','width="'+sc.VW+'" height="'+sc.H+'"'))});
-    if(png){d.addPage();head();d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Aansluitschema",15,16);let w=180,h=w*sc.H/sc.VW;if(h>255){h=255;w=h*sc.VW/sc.H}d.addImage(png,"PNG",(210-w)/2,22,w,h);y=22+h+6}}
+    if(png){d.addPage();head();d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Aansluitschema",15,16);let w=180,h=w*sc.H/sc.VW;if(h>255){h=255;w=h*sc.VW/sc.H}d.addImage(png,"JPEG",(210-w)/2,22,w,h);y=22+h+6}}
   // instructies
   d.addPage();head();y=16;
   d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Opbouwinstructies",15,y);y+=7;
@@ -4154,8 +4174,23 @@ function openOfferte(off){
   setKMsg("Offerte "+(off.nummer||"")+" geopend in de calculator.","ok");
   loadWall();renderPanels();calc();return true;
 }
+/* technische specificatie-PDF van een offerte maken (zonder prijzen, die staan in de offerte) */
+async function pdfVoorOfferte(off){
+  const L=off&&off.ledwall;if(!L||!Array.isArray(L.walls)||!L.walls.length)return null;
+  const bewaar={walls:JSON.parse(JSON.stringify(walls)),act,form:snapshot(),link:LINK?JSON.parse(JSON.stringify(LINK)):null};
+  const zet=(w,a,f)=>{walls=JSON.parse(JSON.stringify(w));act=Math.min(a||0,walls.length-1);
+    [...KF,...PF].forEach(k=>{if(k in f)$(k).value=(f[k]==null?"":f[k])});SW.forEach(k=>{if(k in f)$(k).checked=f[k]})};
+  try{
+    zet(L.walls,L.act,L.form||{});LINK={...(L.links||{}),offerteId:off.id};
+    $("showPrice").checked=false;$("showKlant").checked=true;SPECMODE=true;calc();
+    const r=await makePdf();if(!r)return null;
+    const b64=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.onerror=()=>rej(new Error("PDF lezen mislukt"));fr.readAsDataURL(r.blob)});
+    return {filename:"LED-wall-specificatie-"+String(off.nummer||"").replace(/[^A-Za-z0-9-]/g,"")+".pdf",content:b64};
+  }catch(e){console.error(e);return null}
+  finally{SPECMODE=false;zet(bewaar.walls,bewaar.act,bewaar.form);LINK=bewaar.link;saveWalls();saveForm();loadWall();renderPanels();calc()}
+}
 window.LWKOPPEL=true;renderKoppel();
-return {show,openOfferte,leeg:leegBerekening};
+return {show,openOfferte,leeg:leegBerekening,pdfVoorOfferte};
 
 })(); }catch(e){ console.error('LED-wall calculator kon niet starten',e); LW=null; }
 
