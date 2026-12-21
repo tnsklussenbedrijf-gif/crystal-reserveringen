@@ -1,7 +1,7 @@
 /* Crystal Screen — service worker: altijd eerst het netwerk (zodat updates direct binnenkomen),
    alleen bij geen internet de laatst opgeslagen versie. Database en externe bestanden gaan er nooit doorheen. */
-const CACHE = 'crystal-app-v1';
-const BASIS = ['./', './index.html', './ledwall.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE = 'crystal-app-v2';
+const BASIS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASIS)).catch(() => {}));
   self.skipWaiting();

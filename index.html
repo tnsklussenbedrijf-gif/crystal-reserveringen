@@ -15,6 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -317,7 +318,450 @@
 <div class="app">
   <!-- MAIN -->
   <main class="main" id="main"></main>
+  <!-- LED-wall calculator: vast onderdeel van de app, in een eigen afgeschermde ruimte -->
+  <section class="main" id="lwRoot" hidden></section>
 </div>
+<template id="lwTpl"><style>
+/* Layout: werkblad — tekening + kerncijfers links, bediening rechts; op telefoon onder elkaar */
+:host{display:block;
+  --bg:#F4F6FB; --panel:#ffffff; --ink:#1A2030; --muted:#697089; --line:#E2E7F0;
+  --accent:#3D6CF0; --accent-ink:#ffffff; --cell:#e6ecff; --cell-line:#9fb3ff; --warn:#b4540a; --ok:#18794e;
+  --display:"Hanken Grotesk",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+#lwWrap{color:var(--ink);font-family:var(--display);font-weight:500}
+.wrap{max-width:1180px;margin:0;display:flex;flex-direction:column;gap:18px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px}
+h1{font-size:clamp(22px,3.4vw,32px);font-weight:800;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);margin:4px 0 0;max-width:62ch;line-height:1.5}
+.brand{font-family:var(--mono);font-size:12px;color:var(--muted);text-align:right;line-height:1.5}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.lbl{font-family:var(--mono);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+#draw{width:100%;height:auto;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin-top:14px}
+.stat{border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:3px}
+.stat b{font-family:var(--mono);font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat b small{font-size:11px;color:var(--muted);font-weight:400;margin-left:3px}
+.stat.warn b{color:var(--warn)} .stat.ok b{color:var(--ok)}
+.side{display:flex;flex-direction:column;gap:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+input,select{font:600 14px var(--mono);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 9px;width:100%;min-width:0}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.step{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.step button{width:44px;min-height:40px;border:0;background:var(--bg);color:var(--ink);font:700 18px var(--mono);cursor:pointer}
+.step input{border:0;border-radius:0;text-align:center;background:var(--panel)}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pbtn{text-align:left;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 9px;cursor:pointer;font-family:var(--mono);font-size:11px;line-height:1.45;position:relative}
+.pbtn strong{font-size:15px;display:block}
+.pbtn[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.pbtn .x{position:absolute;top:4px;right:6px;color:var(--muted);font-size:13px}
+.tag{display:inline-block;font-size:9.5px;padding:1px 5px;border-radius:4px;background:var(--cell);color:var(--ink);margin-top:3px}
+.btn{border:0;border-radius:8px;padding:10px 12px;font:700 13px var(--display);cursor:pointer;background:var(--accent);color:var(--accent-ink)}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+details summary{cursor:pointer;font-weight:700;font-size:14px}
+details[open] summary{margin-bottom:10px}
+.note{font-size:12px;color:var(--muted);line-height:1.5;margin:0}
+.total{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
+.total b{font:600 22px var(--mono);font-variant-numeric:tabular-nums}
+.lines{font-family:var(--mono);font-size:12.5px;display:flex;flex-direction:column;gap:4px;font-variant-numeric:tabular-nums}
+.lines div{display:flex;justify-content:space-between;gap:8px}
+textarea{width:100%;min-height:150px;font:12px/1.5 var(--mono);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px}
+.h2{font-size:15px;font-weight:800;margin:0 0 10px}
+.toast{font-size:12px;color:var(--ok);min-height:16px}
+@media (prefers-reduced-motion:no-preference){.cellr{transition:fill .2s}}
+#lwWrap{font-size:14px}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.switch input{width:22px;height:22px;accent-color:var(--accent)}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn.wa{background:#1f9d55;color:#fff}
+.full{grid-column:1/-1}
+[hidden]{display:none!important}
+.avbox{border-left:3px solid var(--accent);padding:10px 0 4px 12px;margin:8px 0 4px}
+.avsum{margin:10px 0 0;padding-left:18px;font-size:12.5px;line-height:1.5}.avsum .note{list-style:none;margin-left:-18px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 12px;font:600 13px var(--mono);cursor:pointer;min-height:36px}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.rtab{width:100%;border-collapse:collapse;font:12.5px var(--mono);font-variant-numeric:tabular-nums;margin-top:8px}
+.rtab th{text-align:left;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line)}
+.rtab td{padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.rtab tr[data-nx]{cursor:pointer}.rtab tr[data-nx]:hover td{background:var(--bg)}
+.rtab tr.cur td{color:var(--accent);font-weight:700}
+.rtab .good{color:var(--ok)}.rtab .meh{color:var(--warn)}
+input:disabled{opacity:.6}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:60;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:10px;font:600 14px/1.4 var(--display);max-width:min(92vw,480px);box-shadow:0 6px 24px rgba(0,0,0,.25);text-align:center;min-height:0}
+#toast:empty{display:none}
+.btn.danger{background:#c4321c!important;color:#fff!important;border-color:#c4321c!important}
+.pnav{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:5px;position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+.pnav a{flex:1;text-align:center;padding:11px 10px;border-radius:8px;font-weight:800;font-size:15px;color:var(--ink);text-decoration:none}
+.pnav a[aria-current="page"]{background:var(--accent);color:var(--accent-ink)}
+.instgrid{display:grid;grid-template-columns:320px minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:900px){.instgrid{grid-template-columns:1fr}}
+.ovgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.ov{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0;background:var(--panel)}
+.ov[aria-current="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.ov .hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ov .hd b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov svg{width:100%;height:auto;display:block;background:var(--bg);border-radius:6px}
+.ov dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:12px}
+.ov dt{color:var(--muted);font-family:var(--mono);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;padding-top:1px}
+.ov dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.ov .bt{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.ov .bt .btn{padding:9px 6px;font-size:12.5px}
+.gtag{font:700 11px var(--mono);padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap}
+.grps{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.grp{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;display:flex;gap:8px;align-items:center}
+.ktab{width:100%;border-collapse:collapse;font-size:13px}
+.ktab td{padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.ktab .kg td{font-family:var(--mono);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);padding-top:12px;border-bottom:0}
+.ktab .kq{font-family:var(--mono);font-weight:600;white-space:nowrap;width:1%}
+.ktab .kn{color:var(--muted);font-size:11.5px}
+.stp{margin-bottom:12px}.stp b{font-size:14px}.stp ul{margin:6px 0 0;padding-left:18px;line-height:1.5}
+.stp li.sub{list-style:circle;margin-left:16px;color:var(--muted);font-family:var(--mono);font-size:12px}
+.tools{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px;margin-top:10px}.tools .btn{padding:12px 8px}
+#draw.drawing{touch-action:none;cursor:crosshair;outline:2px dashed var(--accent);outline-offset:4px;border-radius:6px}
+@media (max-width:640px){input,select,textarea{font-size:16px}}
+img{max-width:100%}
+#install[hidden]{display:none}
+.olist{display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto}
+.oitem{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 10px;cursor:pointer;background:var(--panel);text-align:left;color:var(--ink);font:inherit}
+.oitem[aria-current="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.oitem b{font-size:14px}.oitem span{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.oitem .amt{font-family:var(--mono);font-weight:600;font-size:13px;color:var(--ink);text-align:right}
+.oitem .del{grid-column:2;justify-self:end;font-size:11px;color:var(--warn);border:0;background:none;cursor:pointer;padding:2px 0}
+.brand{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.logo{background:#fff;border-radius:8px;padding:6px 10px;display:inline-flex}
+.logo img{display:block;width:220px;max-width:100%;height:auto}
+@media (max-width:600px){header{flex-direction:column-reverse;align-items:flex-start}.brand{align-items:flex-start}}
+#pdfLink{display:block;margin-top:6px;font-weight:700;color:var(--accent)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tab{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 12px;font:600 13px var(--display);cursor:pointer}
+.tab[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.tab small{font-family:var(--mono);font-weight:400;opacity:.8;margin-left:4px}
+
+/* ---- ingebouwd in de reserveringsapp ---- */
+.card{border-radius:16px;border-color:var(--line)}
+.btn{border-radius:10px}
+.lwtop{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+.lwtop h2{font-family:'Unbounded',var(--display);font-size:25px;font-weight:700;letter-spacing:-.8px;margin:0}
+.lwtop p{color:var(--muted);font-size:13.5px;margin:5px 0 0}
+.lwstat{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.lwstat b{font-size:14px}.lwstat .note{flex:1;min-width:180px}
+.kav{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.kav div{display:flex;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:12px}
+.kav .ok{color:var(--ok)}.kav .bad{color:var(--warn);border-color:var(--warn)}
+.klinks{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.klinks button{font-size:12px;padding:7px 10px}
+#kMsg{font-size:12.5px;line-height:1.45;margin:10px 0 0}#kMsg:empty{display:none}#kMsg.bad{color:var(--warn)}#kMsg.ok{color:var(--ok)}
+.bigbtn{padding:13px 12px;font-size:14px}
+</style><div id="lwWrap"><div class="wrap">
+<div class="lwtop"><div><h2>LED-wall calculator</h2>
+  <p>Teken de schermen, kies paneel en constructie, en maak met één knop de offerte (en eventueel de reservering).</p></div></div>
+<div class="lwstat"><b id="lkTitle">Nieuwe berekening</b><span class="note" id="lkInfo"></span>
+  <button class="btn ghost" type="button" id="lkNew">Nieuwe berekening</button></div>
+
+<nav class="pnav" aria-label="Pagina's">
+  <a href="#" id="navCalc">Calculator</a>
+  <a href="#" id="navInst">Installatie</a>
+</nav>
+<div id="viewCalc">
+<section class="card" id="overview" style="margin-bottom:0">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <p class="h2" style="margin:0">Alle schermen</p>
+    <button class="btn" type="button" id="ovAdd">+ Scherm toevoegen</button>
+  </div>
+  <p class="note" style="margin:6px 0 12px">Elk scherm apart. Kies bij <b>Koppelen</b> dezelfde groep om schermen samen op één processor aan te sturen. Tik op <b>Wijzig</b> om een scherm aan te passen.</p>
+  <div id="groups" class="grps"></div>
+  <div class="ovgrid" id="ovList"></div>
+</section>
+<div class="grid">
+<section class="card">
+  <div class="tabs" id="tabs"></div>
+  <p class="note" id="drawHint" hidden style="margin-bottom:8px;color:var(--accent);font-weight:700">Tekenmodus: tik of veeg over panelen om ze weg te halen of terug te zetten.</p>
+  <svg id="draw" viewBox="0 0 900 420" role="img" aria-label="Tekening van de LED-wall met afmetingen"></svg>
+  <div class="tools">
+    <button type="button" class="btn" id="drawBtn">Zelf tekenen</button>
+    <button type="button" class="btn ghost" id="turnBtn">Draai 90°</button>
+    <button type="button" class="btn ghost" id="fillAll">Alles vullen</button>
+  </div>
+  <p class="note" style="margin-top:6px">Tik op een paneel om het weg te halen of terug te zetten. Met <b>Zelf tekenen</b> kun je ook vegen over meerdere panelen.</p>
+  <div class="stats" id="stats"></div>
+</section>
+
+<aside class="side">
+  <div class="card" id="oldCard" hidden>
+    <p class="h2">Oude opdrachten</p>
+    <p class="note" style="margin-bottom:10px">Opdrachten uit de losse calculator. Open er een en maak er een offerte van; daarna staat hij bij Offertes.</p>
+    <p class="note" id="curInfo" hidden></p>
+    <div class="field" hidden><span class="lbl">Offertenummer</span><input id="oNr" autocomplete="off" spellcheck="false"></div>
+    <details hidden><summary>Nummering instellen</summary>
+      <div class="row">
+        <div class="field"><span class="lbl">Begin van nummer</span><input id="nrPre" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><span class="lbl">Volgend nummer</span><input id="nrNext" type="number" min="1"></div>
+      </div>
+      <p class="note" style="margin-top:6px">{jaar} wordt automatisch het jaartal. Voorbeeld: <b id="nrEx"></b></p>
+    </details>
+    <div class="acts" hidden>
+      <button class="btn" type="button" id="oSave">Opslaan</button>
+      <button class="btn ghost" type="button" id="oNew">Nieuwe opdracht</button>
+      <button class="btn ghost" type="button" id="oCopy">Opslaan als kopie</button>
+      <button class="btn ghost" type="button" id="oList">Opgeslagen (0)</button>
+    </div>
+    <div id="oPanel">
+      <input id="oSearch" placeholder="Zoek op klant, plaats of nummer" style="margin-bottom:8px">
+      <div id="oItems" class="olist"></div>
+      <div class="acts" style="margin-top:10px">
+        <button class="btn ghost" type="button" id="oBackup">Backup downloaden</button>
+        <label class="btn ghost" style="text-align:center">Backup terugzetten<input type="file" id="oRestore" accept="application/json,.json" hidden></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="h2">Scherm</p>
+    <div class="field"><span class="lbl">Naam van dit scherm</span><input id="wName"></div>
+    <div class="acts" style="margin-top:10px">
+      <button class="btn" type="button" id="wAdd">+ Nieuw scherm</button>
+      <button class="btn ghost" type="button" id="wDup">Dupliceer</button>
+      <button class="btn ghost full" type="button" id="wDel">Verwijder dit scherm</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="h2">Constructie &amp; processor</p>
+    <div class="row">
+      <div class="field full"><span class="lbl">Constructie</span><select id="constr">
+        <option value="grond">Grondstack (vloer/podium)</option>
+        <option value="hang">Hangend aan truss</option>
+        <option value="goal">Truss-frame (goalpost)</option>
+        <option value="statief">Op statieven/standaard</option>
+        <option value="trailer">Mobiele LED-trailer</option>
+        <option value="wand">Wandmontage</option>
+      </select></div>
+      <div class="field"><span class="lbl">Processor</span><select id="proc">
+        <option value="auto">Auto</option>
+        <option value="vx400">NovaStar VX400</option>
+        <option value="vx1000">NovaStar VX1000 Pro</option>
+        <option value="vx2000">NovaStar VX2000 Pro</option>
+      </select></div>
+      <div class="field"><span class="lbl">Constructie €</span><input id="cCost" type="number" value="0"></div>
+      <div class="field full"><span class="lbl">Afstand regie → scherm (m)</span><input id="dist" type="number" min="0" value="15"></div>
+    </div>
+    <p class="note" style="margin-top:8px" id="pInfo"></p>
+  </div>
+
+  <div class="card">
+    <p class="h2">Afmeting</p>
+    <div class="field" style="margin-bottom:10px">
+      <span class="lbl">Methode</span>
+      <select id="method"><option value="cab">Aantal panelen</option><option value="m">Gewenste maat (m)</option></select>
+    </div>
+    <div class="field" style="margin-bottom:10px">
+      <span class="lbl">Beeldverhouding</span>
+      <div class="chips" id="ratios" role="group" aria-label="Beeldverhouding"></div>
+    </div>
+    <div class="row" id="cabRow">
+      <div class="field"><span class="lbl">Breed</span>
+        <div class="step"><button type="button" data-t="nx" data-d="-1" aria-label="Minder breed">−</button><input id="nx" type="number" min="1" value="8"><button type="button" data-t="nx" data-d="1" aria-label="Breder">+</button></div></div>
+      <div class="field"><span class="lbl">Hoog</span>
+        <div class="step"><button type="button" data-t="ny" data-d="-1" aria-label="Minder hoog">−</button><input id="ny" type="number" min="1" value="4"><button type="button" data-t="ny" data-d="1" aria-label="Hoger">+</button></div></div>
+    </div>
+    <div class="row" id="mRow" hidden>
+      <div class="field"><span class="lbl">Breedte m</span><input id="mw" type="number" step="0.1" value="4"></div>
+      <div class="field"><span class="lbl">Hoogte m</span><input id="mh" type="number" step="0.1" value="2.25"></div>
+    </div>
+    <p class="note" id="ratioInfo" style="margin-top:8px"></p>
+    <details id="ratioDet" style="margin-top:8px">
+      <summary>Welke maat geeft welke verhouding?</summary>
+      <div style="overflow-x:auto"><table class="rtab" id="ratioTab"></table></div>
+      <p class="note" style="margin-top:6px">Groen = (bijna) precies. Tik op een regel om die maat te gebruiken.</p>
+    </details>
+    <div class="field" style="margin-top:10px"><span class="lbl">Onderkant scherm vanaf vloer (m)</span><input id="lift" type="number" step="0.1" value="1"></div>
+    <div class="row" style="margin-top:10px">
+      <div class="field"><span class="lbl">Paneelstand</span><select id="rot"><option value="0">Normaal</option><option value="1">90° gedraaid</option></select></div>
+    </div>
+    <p class="note" id="shapeInfo" style="margin-top:8px"></p>
+  </div>
+
+  <div class="card">
+    <p class="h2">Bekabeling</p>
+    <p class="note" style="margin-bottom:10px">Hoe de panelen doorgelust worden. De tekening nummert ze in die volgorde, elke kleur is één datapoort.</p>
+    <div class="row">
+      <div class="field"><span class="lbl">Richting</span><select id="cDir"><option value="v">Verticaal</option><option value="h">Horizontaal</option></select></div>
+      <div class="field"><span class="lbl">Start</span><select id="cStart"><option value="bl">Links onder</option><option value="tl">Links boven</option><option value="br">Rechts onder</option><option value="tr">Rechts boven</option></select></div>
+      <div class="field"><span class="lbl">Patroon</span><select id="cPat"><option value="s">Zigzag</option><option value="z">Terug naar start</option></select></div>
+      <div class="field"><span class="lbl">Panelen per poort</span><input id="cPer" type="number" min="0" value="0" placeholder="0 = auto"></div>
+    </div>
+    <p class="note" style="margin-top:8px" id="cInfo"></p>
+  </div>
+
+  <div class="card">
+    <p class="h2">Paneel</p>
+    <div class="panels" id="panels"></div>
+    <p class="note" style="margin-top:8px">Standaardpanelen zijn voorbeeldwaarden. Voeg je eigen panelen toe met de gegevens uit de datasheet.</p>
+    <details style="margin-top:10px">
+      <summary>+ Eigen paneel toevoegen</summary>
+      <div class="row">
+        <div class="field"><span class="lbl">Naam</span><input id="pName" placeholder="P2.9 Indoor"></div>
+        <div class="field"><span class="lbl">Type</span><select id="pType"><option>Indoor</option><option>Outdoor</option></select></div>
+        <div class="field"><span class="lbl">Breedte mm</span><input id="pW" type="number" value="500"></div>
+        <div class="field"><span class="lbl">Hoogte mm</span><input id="pH" type="number" value="500"></div>
+        <div class="field"><span class="lbl">Pixels breed</span><input id="pPx" type="number" value="168"></div>
+        <div class="field"><span class="lbl">Pixels hoog</span><input id="pPy" type="number" value="168"></div>
+        <div class="field"><span class="lbl">Gewicht kg</span><input id="pKg" type="number" step="0.1" value="7.5"></div>
+        <div class="field"><span class="lbl">Nits</span><input id="pNits" type="number" value="1000"></div>
+        <div class="field"><span class="lbl">Stroom gem. W</span><input id="pAvg" type="number" value="60"></div>
+        <div class="field"><span class="lbl">Stroom max W</span><input id="pMax" type="number" value="180"></div>
+        <div class="field"><span class="lbl">Op voorraad</span><input id="pStock" type="number" value="0" placeholder="0 = onbeperkt"></div>
+      </div>
+      <button class="btn" type="button" id="addPanel" style="margin-top:10px;width:100%">Paneel opslaan</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <p class="h2">Licht, geluid &amp; camera</p>
+    <div class="row">
+      <div class="field"><span class="lbl">Aantal personen</span><input id="avPers" type="number" min="0" value="150"></div>
+      <div class="field"><span class="lbl">Locatie</span><select id="avEnv"><option value="binnen">Binnen</option><option value="buiten">Buiten</option></select></div>
+      <div class="field full"><span class="lbl">Uren op locatie (personeel)</span><input id="avHours" type="number" min="1" value="8"></div>
+    </div>
+    <ul class="avsum" id="avSum"></ul>
+
+    <label class="switch" style="margin-top:10px"><span><b>Geluid</b> · L-Acoustics</span><input type="checkbox" id="sndOn"></label>
+    <div id="sndBox" class="avbox" hidden><div class="row">
+      <div class="field full"><span class="lbl">Soort</span><select id="sndType"><option value="spraak">Spraak / presentatie</option><option value="muziek" selected>Muziek / DJ</option><option value="band">Live band</option></select></div>
+      <div class="field"><span class="lbl">Draadloze mics</span><input id="sndMics" type="number" min="0" placeholder="auto"></div>
+      <div class="field"><span class="lbl">Monitors</span><input id="sndMon" type="number" min="0" placeholder="auto"></div>
+      <div class="field full"><span class="lbl">Prijs geluid € (leeg = advies)</span><input id="sndPrice" type="number" min="0"></div>
+    </div></div>
+
+    <label class="switch" style="margin-top:8px"><span><b>Licht</b></span><input type="checkbox" id="litOn"></label>
+    <div id="litBox" class="avbox" hidden><div class="row">
+      <div class="field full"><span class="lbl">Soort</span><select id="litType"><option value="basis">Podiumlicht (basis)</option><option value="sfeer">Sfeerlicht (uplights)</option><option value="beide" selected>Podium + sfeer</option><option value="show">Showlicht (moving heads)</option></select></div>
+      <div class="field"><span class="lbl">Uplights</span><input id="litUp" type="number" min="0" placeholder="auto"></div>
+      <div class="field"><span class="lbl">Moving heads</span><input id="litMH" type="number" min="0" placeholder="auto"></div>
+      <div class="field full"><span class="lbl">Prijs licht € (leeg = advies)</span><input id="litPrice" type="number" min="0"></div>
+    </div><label class="switch" style="margin-top:8px"><span>Hazer (rookeffect)</span><input type="checkbox" id="litHaze"></label></div>
+
+    <label class="switch" style="margin-top:8px"><span><b>Camera live</b> op scherm</span><input type="checkbox" id="camOn"></label>
+    <div id="camBox" class="avbox" hidden><div class="row">
+      <div class="field"><span class="lbl">Camera's</span><input id="camN" type="number" min="1" max="6" value="1"></div>
+      <div class="field"><span class="lbl">Cameramensen</span><input id="camMen" type="number" min="0"></div>
+      <div class="field full"><span class="lbl">Prijs camera € (leeg = advies)</span><input id="camPrice" type="number" min="0"></div>
+    </div><label class="switch" style="margin-top:8px"><span>Livestream (YouTube e.d.)</span><input type="checkbox" id="camStream"></label></div>
+
+    <div class="field" style="margin-top:10px"><span class="lbl">Prijs personeel € (leeg = advies)</span><input id="avStaffPrice" type="number" min="0"></div>
+    <p class="note" style="margin-top:8px">Advies op basis van aantal personen. Adviesprijzen zijn een startpunt, vul je eigen prijs in om ze te vervangen.</p>
+  </div>
+
+  <div class="card">
+    <p class="h2">Huurprijs</p>
+    <div class="row">
+      <div class="field"><span class="lbl">€ per m² eerste dag</span><input id="ppm" type="number" value="95"></div>
+      <div class="field"><span class="lbl">Dagen</span><input id="days" type="number" min="1" value="1"></div>
+      <div class="field"><span class="lbl">Extra dag % van dag 1</span><input id="extra" type="number" value="50"></div>
+      <div class="field"><span class="lbl">Op- en afbouw €</span><input id="build" type="number" value="350"></div>
+      <div class="field"><span class="lbl">Transport €</span><input id="trans" type="number" value="125"></div>
+      <div class="field"><span class="lbl">Techniek/operator €</span><input id="tech" type="number" value="0"></div>
+    </div>
+    <div class="lines" id="lines" style="margin-top:12px"></div>
+    <div class="total"><span class="lbl">Totaal incl. 21% btw</span><b id="tot">€ 0</b></div>
+    <p class="note" id="procUse" style="margin-top:8px"></p>
+  </div>
+
+  <div class="card">
+    <p class="h2">Klant &amp; datum</p>
+    <div class="field" style="margin-bottom:10px"><span class="lbl">Bestaande klant</span><select id="kPick"><option value="">— Nieuwe klant —</option></select></div>
+    <div class="row">
+      <div class="field full"><span class="lbl">Naam</span><input id="kNaam" autocomplete="name"></div>
+      <div class="field full"><span class="lbl">Bedrijf</span><input id="kBedrijf" autocomplete="organization"></div>
+      <div class="field full"><span class="lbl">Adres</span><input id="kAdres" autocomplete="street-address"></div>
+      <div class="field"><span class="lbl">Postcode</span><input id="kPc" autocomplete="postal-code"></div>
+      <div class="field"><span class="lbl">Plaats</span><input id="kPlaats" autocomplete="address-level2"></div>
+      <div class="field"><span class="lbl">E-mail</span><input id="kMail" type="email" autocomplete="email"></div>
+      <div class="field"><span class="lbl">Telefoon</span><input id="kTel" type="tel" autocomplete="tel"></div>
+      <div class="field"><span class="lbl">Datum evenement</span><input id="kDatum" type="date"></div>
+      <div class="field"><span class="lbl">Ophalen (einddatum)</span><input id="kEind" type="date"></div>
+      <div class="field"><span class="lbl">Locatie</span><input id="kLoc"></div>
+      <div class="field"><span class="lbl">Evenement</span><input id="kEvent" placeholder="bv. bruiloft, beurs"></div>
+    </div>
+    <div class="kav" id="kAvail"></div>
+    <button class="btn ghost" type="button" id="kClear" style="margin-top:10px;width:100%">Klant leegmaken</button>
+  </div>
+
+  <div class="card" id="offCard">
+    <p class="h2">Offerte</p>
+    <p class="note" style="margin-bottom:10px">De offerte komt in je gewone offertes: daar mail je hem naar de klant (met akkoord-knop), maak je de aanbetaling en de factuur.</p>
+    <label class="switch" style="margin-bottom:10px"><span>Technische details op de offerte</span><input type="checkbox" id="showTech" checked></label>
+    <div class="acts">
+      <button class="btn bigbtn" type="button" id="kOff">Maak offerte</button>
+      <button class="btn ghost bigbtn" type="button" id="kPush">Offerte + reservering</button>
+    </div>
+    <p class="note" style="margin-top:8px"><b>Offerte + reservering</b> maakt ook een conceptboeking (indoor/outdoor, beschikbaarheid gecontroleerd) en een werkbon met tekening en paklijst.</p>
+    <p id="kMsg"></p>
+    <div class="klinks" id="kLinks"></div>
+  </div>
+  <div hidden>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+      <label class="switch"><span>Prijzen meesturen</span><input type="checkbox" id="showPrice" checked></label>
+      <label class="switch"><span>Klantgegevens meesturen</span><input type="checkbox" id="showKlant" checked></label>
+            <label class="switch"><span>Paklijst meesturen</span><input type="checkbox" id="showKit"></label>
+    </div>
+    <div class="acts">
+      <button class="btn" type="button" id="pdfShare">PDF delen</button>
+      <button class="btn ghost" type="button" id="pdfDl">PDF downloaden</button>
+      <button class="btn wa" type="button" id="wa">WhatsApp</button>
+      <button class="btn ghost" type="button" id="mail">E-mail</button>
+      <button class="btn ghost full" type="button" id="copy">Kopieer tekst</button>
+    </div>
+    <span id="toast" hidden></span>
+    <a id="pdfLink" href="#" target="_blank" rel="noopener" hidden>PDF openen</a>
+    <textarea id="quote" readonly aria-label="Offertetekst"></textarea>
+    <button type="button" id="install" hidden></button>
+  </div>
+</aside>
+</div>
+</div>
+<div id="viewInst" hidden>
+<div class="instgrid">
+<aside class="side">
+  <div class="card">
+    <p class="h2">Instellingen</p>
+    <div class="row">
+      <div class="field"><span class="lbl">Reserve panelen %</span><input id="resv" type="number" min="0" value="5"></div>
+      <div class="field"><span class="lbl">Panelen per flightcase</span><input id="perCase" type="number" min="1" value="6"></div>
+      <div class="field full"><span class="lbl">Panelen per stroomkabel</span><input id="perPow" type="number" min="0" value="0" placeholder="0 = automatisch"></div>
+    </div>
+    <label class="switch" style="margin-top:10px"><span>Laptop + Resolume meenemen</span><input type="checkbox" id="laptop" checked></label>
+    <p class="note" style="margin-top:8px">Stroomkabel op 0 = automatisch, max 16A per ketting. De afstand regie → scherm stel je per scherm in bij Constructie.</p>
+    <div class="acts" style="margin-top:10px">
+      <button class="btn" type="button" id="crewPdf">Monteurs-PDF</button>
+      <button class="btn wa" type="button" id="crewWa">Paklijst WhatsApp</button>
+    </div>
+  </div>
+
+</aside>
+<div class="side">
+  <div class="card">
+    <p class="h2">Aansluitschema</p>
+    <p class="note" style="margin-bottom:10px">Hoe je alle schermen samen aansluit: beeldbron, processor, datapoorten per scherm en stroom.</p>
+    <div id="schema" style="max-width:640px;margin:0 auto"></div>
+  </div>
+  <div class="card">
+    <p class="h2">Paklijst</p>
+    <p class="note" style="margin-bottom:10px">Alles wat mee moet voor deze opdracht, berekend uit alle schermen.</p>
+    <div id="kit" style="overflow-x:auto"></div>
+  </div>
+  <div class="card">
+    <p class="h2">Opbouwinstructies</p>
+    <div id="steps"></div>
+  </div>
+</div>
+</div>
+</div>
+</div>
+
+</div></template>
 
 <!-- MODAL: nieuwe/bewerk boeking -->
 <div class="overlay" id="formOverlay">
@@ -496,7 +940,8 @@ async function load(){
       if(Array.isArray(d.kosten)) state.kosten=d.kosten;
       if(Array.isArray(d.producten)) state.producten=d.producten;
       if(Array.isArray(d.aanvraagGezien)) state.aanvraagGezien=d.aanvraagGezien;
-      if(d.fotos && typeof d.fotos==='object') state.fotos=d.fotos; }
+      if(d.fotos && typeof d.fotos==='object') state.fotos=d.fotos;
+      if(Array.isArray(d.lwPanels)) state.lwPanels=d.lwPanels; }
     localSave();
   }catch(e){ console.error('Supabase load',e); toast('Kon database niet laden — lokale versie getoond'); }
 }
@@ -505,7 +950,7 @@ async function save(){
   localSave();
   if(!sb) return;
   try{
-    await sb.from('instellingen').upsert({ id:'app', data:{ schermM2:state.schermM2, bedrijf:state.bedrijf, werkbonNr:state.werkbonNr, factuurNr:state.factuurNr, offerteNr:state.offerteNr, borgBedrag:state.borgBedrag, kosten:state.kosten, producten:state.producten, aanvraagGezien:state.aanvraagGezien, fotos:state.fotos } });
+    await sb.from('instellingen').upsert({ id:'app', data:{ schermM2:state.schermM2, bedrijf:state.bedrijf, werkbonNr:state.werkbonNr, factuurNr:state.factuurNr, offerteNr:state.offerteNr, borgBedrag:state.borgBedrag, kosten:state.kosten, producten:state.producten, aanvraagGezien:state.aanvraagGezien, fotos:state.fotos, lwPanels:state.lwPanels||[] } });
   }catch(e){ console.error('save instellingen',e); }
 }
 /* gerichte opslag per record (sneller + betrouwbaarder dan alles wegschrijven) */
@@ -585,7 +1030,10 @@ function closeMenu(){
 /* ---------- RENDER ROUTER ---------- */
 function render(){
   const m=document.getElementById('main');
-  if(activeView==='ledwall'){ if(!document.getElementById('lwFrame')) m.innerHTML=viewLedwall(); updateAanvraagBadge(); return; }
+  const lwR=document.getElementById('lwRoot');
+  if(activeView==='ledwall' && LW){ m.hidden=true; lwR.hidden=false; try{ LW.show(); }catch(e){ console.error(e); } updateAanvraagBadge(); return; }
+  m.hidden=false; if(lwR) lwR.hidden=true;
+  if(activeView==='ledwall'){ m.innerHTML=`<div class="topbar"><div><h2>LED-wall calculator</h2><p>De calculator kon niet laden. Ververs de pagina.</p></div></div>`; updateAanvraagBadge(); return; }
   if(activeView==='dashboard') m.innerHTML=viewDashboard();
   else if(activeView==='kalender') m.innerHTML=viewKalender();
   else if(activeView==='boekingen') m.innerHTML=viewBoekingen();
@@ -2097,6 +2545,7 @@ function offOverlayHtml(){
         <h3 style="font-family:'Unbounded';font-size:17px;font-weight:700;margin:0">Offerte</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
           <button class="btn btn-ghost btn-sm" onclick="offSave()">Opslaan</button>
+          <button class="btn btn-ghost btn-sm" id="offLwBtn" style="display:none" onclick="offNaarCalculator()">LED-wall tekening</button>
           <button class="btn btn-ghost btn-sm" onclick="offMail()">Mail naar klant</button>
           <button class="btn btn-ghost btn-sm" onclick="offNaarFactuur()">Aanbetaling €500</button>
           <button class="btn btn-ghost btn-sm" onclick="offNaarEindFactuur()">Maak factuur</button>
@@ -2185,6 +2634,7 @@ function buildOfferte(off){
         <tr><td class="lbl">BTW ${pct}%</td><td>${eur(btwB)}</td></tr>
         <tr class="grand"><td>Totaal</td><td>${eur(tot)}</td></tr>
       </table></div>
+      ${(off.tekeningen||[]).length?`<div class="bt" style="margin-top:18px">Tekening</div>${off.tekeningen.map(t=>`<img src="${t}" alt="Tekening LED-wall" style="display:block;width:100%;border:1px solid #e9eff3;border-radius:7px;margin-bottom:10px">`).join('')}`:''}
       <div style="margin-top:18px;font-size:12px;color:#2a313d"><b>Aanbetaling:</b> Voor reservering vragen wij een aanbetaling van €500. Zonder aanbetaling kunnen wij de datum helaas niet reserveren. Het restbedrag dient uiterlijk 1 dag vóór het event op onze rekening te staan.</div>
       ${v('opmerking')?`<div style="margin-top:10px;font-size:12px;color:#6b7890">${wbEsc(v('opmerking')).replace(/\n/g,'<br>')}</div>`:''}
       <div class="foot" style="margin-top:26px">${fp.join('')}</div>
@@ -2194,6 +2644,8 @@ function buildOfferte(off){
 function offCollect(){
   const o={id:currentOffId, regels:offRegels.map(r=>({oms:r.oms,aantal:r.aantal,prijs:r.prijs}))};
   ['nummer','datum','geldig','klant','email','adres','kvk','btwnr','btw','status','opmerking'].forEach(k=>{ const el=document.getElementById('off_'+k); o[k]=el?el.value:''; });
+  const ex=currentOffId&&state.offertes.find(x=>x.id===currentOffId);
+  if(ex){ if(ex.tekeningen) o.tekeningen=ex.tekeningen; if(ex.ledwall) o.ledwall=ex.ledwall; }
   return o;
 }
 function offRender(){ const p=document.getElementById('offPreview'); if(p) p.innerHTML=buildOfferte(offCollect()); }
@@ -2203,11 +2655,21 @@ function offKlantKies(id){
   set('klant',k.naam); set('email',k.email); set('adres',klantAdres(k)); set('kvk',k.kvk); set('btwnr',k.btw);
   offRender();
 }
+function offNaarCalculator(){
+  const off=currentOffId&&state.offertes.find(x=>x.id===currentOffId);
+  if(!off||!off.ledwall||!LW){ toast('Deze offerte heeft geen LED-wall tekening'); return; }
+  closeOfferte();
+  if(!LW.openOfferte(off)) return;
+  activeView='ledwall';
+  [...document.querySelectorAll('#nav button')].forEach(x=>x.classList.toggle('active',x.dataset.view==='ledwall'));
+  render(); window.scrollTo(0,0);
+}
 function fillOffForm(off){
   ['nummer','datum','geldig','klant','email','adres','kvk','btwnr','btw','status','opmerking'].forEach(k=>{ const el=document.getElementById('off_'+k); if(el) el.value=off[k]||''; });
   if(document.getElementById('off_status') && !off.status) document.getElementById('off_status').value='concept';
   offRegels = (off.regels && off.regels.length) ? off.regels.map(r=>({...r})) : [{oms:'',aantal:1,prijs:0}];
   offRenderRegels(); offRender();
+  const lb=document.getElementById('offLwBtn'); if(lb) lb.style.display=(off.ledwall&&off.ledwall.walls)?'':'none';
 }
 function openOfferte(offId){
   document.getElementById('offOverlay').classList.add('show');
@@ -2244,7 +2706,7 @@ async function offSave(){
     state.offertes.unshift(data); state.offerteNr=(state.offerteNr||OFFERTE_START)+1; currentOffId=data.id;
   } else {
     const i=state.offertes.findIndex(x=>x.id===data.id);
-    if(i>=0) state.offertes[i]=data; else state.offertes.unshift(data);
+    if(i>=0) state.offertes[i]={...state.offertes[i], ...data}; else state.offertes.unshift(data);
   }
   if(data.bookingId){ const r=state.reserveringen.find(x=>x.id===data.bookingId); if(r){ r.offerteId=data.id; await sbUpsertReservering(r); } }
   await save();
@@ -2429,10 +2891,6 @@ async function sendMail(to, subject, html, label, attachments){
 
 /* ================= KOPPELING LED-WALL CALCULATOR =================
    De calculator (ledwall.html) draait in een iframe en praat via window.CSE_API met deze app. */
-function viewLedwall(){
-  return `<div class="topbar"><div><h2>LED-wall calculator</h2><p>Teken het scherm, reken de prijs uit en zet het met één knop in boeking, offerte, werkbon en klanten</p></div></div>
-    <iframe id="lwFrame" src="ledwall.html" title="LED-wall calculator" style="display:block;width:100%;height:85vh;border:0;border-radius:16px;background:transparent"></iframe>`;
-}
 function lwVrijM2(scherm,start,eind,excl){
   const ex=excl||[];
   const used=state.reserveringen.filter(r=>ex.indexOf(r.id)<0 && r.scherm===scherm && r.status!=='geannuleerd' && overlap(start,eind,r.start,r.eind))
@@ -2464,8 +2922,10 @@ async function lwAlleenOfferte(p,L,kn){
       geldig:new Date(Date.now()+30*864e5).toISOString().slice(0,10), status:'concept', ...offData, bookingId:null };
     state.offertes.unshift(off); state.offerteNr=(state.offerteNr||OFFERTE_START)+1; }
   L.offerteId=off.id;
+  if(p.tekeningen) off.tekeningen=p.tekeningen;
+  if(p.ledwall) off.ledwall={...p.ledwall, links:{...L, boekingen:{...(L.boekingen||{})}}};
   await save(); await sbUpsertKlant(k); await sbUpsertOfferte(off);
-  return {ok:true,links:L,msg:`Offerte ${off.nummer} opgeslagen voor ${k.naam} (zonder reservering). Zegt de klant ja? Druk dan op "Zet in reserveringssysteem".`};
+  return {ok:true,links:L,msg:`Offerte ${off.nummer} opgeslagen voor ${k.naam} (zonder reservering). Zegt de klant ja? Druk dan in de calculator op "Offerte + reservering".`};
 }
 window.CSE_API={
   versie:1,
@@ -2481,7 +2941,6 @@ window.CSE_API={
     return { boekingen:o, offerte:off?{id:off.id,nummer:off.nummer,status:off.status||'concept'}:null,
       werkbon:wb?{id:wb.id,nummer:wb.nummer}:null, klant:k?{id:k.id,naam:k.naam}:null };
   },
-  resize(h){ const f=document.getElementById('lwFrame'); if(f) f.style.height=Math.max(500,Math.ceil(h)+4)+'px'; },
   open(type,id){
     if(type==='boeking') openDetail(id);
     else if(type==='offerte') openOfferte(id);
@@ -2531,7 +2990,8 @@ window.CSE_API={
     let off=L.offerteId?state.offertes.find(x=>x.id===L.offerteId):null, offNote='';
     const offData={ klant:k.naam, email:mail, adres:klantAdres(k), kvk:k.kvk||'', btwnr:k.btw||'', btw:String(p.btw??21),
       regels:(p.regels||[]).map(r=>({oms:r.oms,aantal:r.aantal,prijs:r.prijs})), opmerking:p.opmerking||'' };
-    if(off && off.status && off.status!=='concept'){ offNote=` Offerte ${off.nummer} staat op "${off.status}" en is niet aangepast.`; }
+    let offNieuw=true;
+    if(off && off.status && off.status!=='concept'){ offNieuw=false; offNote=` Offerte ${off.nummer} staat op "${off.status}" en is niet aangepast.`; }
     else if(off){ Object.assign(off,offData); off.bookingId=hoofd; }
     else { off={ id:'o'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), nummer:nextOffNr(), datum:t,
         geldig:new Date(Date.now()+30*864e5).toISOString().slice(0,10), status:'concept', ...offData, bookingId:hoofd };
@@ -2549,6 +3009,7 @@ window.CSE_API={
       state.werkbonnen.unshift(wb); state.werkbonNr=(state.werkbonNr||0)+1; }
     wb.bookingId=hoofd; L.werkbonId=wb.id;
     geraakt.forEach(r=>{ if(r.status!=='geannuleerd'){ r.offerteId=off.id; r.werkbonId=wb.id; } });
+    if(offNieuw){ if(p.tekeningen) off.tekeningen=p.tekeningen; if(p.ledwall) off.ledwall={...p.ledwall, links:{...L, boekingen:{...L.boekingen}}}; }
     // 5. wegschrijven
     await save();
     await sbUpsertKlant(k);
@@ -2559,6 +3020,1096 @@ window.CSE_API={
     return { ok:true, links:L, msg:`Opgeslagen: ${types.map(s=>(s==='indoor'?'indoor ':'outdoor ')+lwNl(m2[s])+' m²').join(' + ')}, offerte ${off.nummer}, werkbon ${wb.nummer}.`+offNote };
   }
 };
+
+
+/* ================= LED-WALL CALCULATOR =================
+   Vast onderdeel van de app. Draait in een eigen afgeschermde ruimte (shadow DOM),
+   zodat namen en opmaak nooit botsen met de rest van de app. */
+let LW=null;
+try{ LW=(function(){
+const HOST=document.getElementById('lwRoot');
+const SH=HOST.attachShadow({mode:'open'});
+SH.appendChild(document.getElementById('lwTpl').content.cloneNode(true));
+const WRAP=SH.getElementById('lwWrap');
+const APPTOAST=t=>window.toast(t);
+let LINK=null; try{ LINK=JSON.parse(localStorage.getItem('cse_link')||'null'); }catch(e){}
+const LINKNR=()=>{ try{ const o=LINK&&LINK.offerteId&&state.offertes.find(x=>x.id===LINK.offerteId); return o?o.nummer:''; }catch(e){ return ''; } };
+let panelT=null;
+const PANELSYNC=c=>{ state.lwPanels=JSON.parse(JSON.stringify(c||[])); clearTimeout(panelT); panelT=setTimeout(()=>save(),600); };
+const DEFAULTS=[
+ {id:"d1",name:"P2.6 Indoor",type:"Indoor",w:500,h:500,px:192,py:192,kg:7.5,avg:55,max:160,nits:900,stock:0,demo:1},
+ {id:"d2",name:"P2.9 Indoor",type:"Indoor",w:500,h:1000,px:168,py:336,kg:13,avg:100,max:300,nits:1000,stock:0,demo:1},
+ {id:"d3",name:"P3.91 Outdoor",type:"Outdoor",w:500,h:1000,px:128,py:256,kg:14,avg:120,max:360,nits:4500,stock:0,demo:1},
+ {id:"d4",name:"P3.91 Outdoor",type:"Outdoor",w:500,h:500,px:128,py:128,kg:7.8,avg:60,max:180,nits:4500,stock:0,demo:1}
+];
+const PROCS={
+ vx400:{name:"NovaStar VX400",ports:4,px:2600000},
+ vx1000:{name:"NovaStar VX1000 Pro",ports:10,px:6500000},
+ vx2000:{name:"NovaStar VX2000 Pro",ports:20,px:13000000}
+};
+const CONSTR={grond:"Grondstack op vloer/podium",hang:"Hangend aan truss",goal:"Truss-frame (goalpost)",statief:"Op statieven/standaard",trailer:"Mobiele LED-trailer",wand:"Wandmontage"};
+const store={get(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v):f}catch(e){return f}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const $=id=>SH.getElementById(id);
+const fmt=(n,d=0)=>n.toLocaleString("nl-NL",{minimumFractionDigits:d,maximumFractionDigits:d});
+const eur=n=>"€ "+fmt(n,2);
+const gcd=(a,b)=>b?gcd(b,a%b):a;
+
+let custom=store.get("cse_panels",[]);
+const savePanels=()=>{store.set("cse_panels",custom);try{PANELSYNC(custom)}catch(e){}};
+const all=()=>[...custom,...DEFAULTS];
+const panelOf=id=>all().find(p=>p.id===id)||DEFAULTS[1];
+
+const WF=["dist","rot","wName","method","nx","ny","mw","mh","lift","cDir","cStart","cPat","cPer","constr","cCost","proc"];
+const NUM=new Set(["dist","nx","ny","mw","mh","lift","cPer","cCost"]);
+const newWall=n=>({wName:"Scherm "+n,panel:store.get("cse_sel","d2"),method:"cab",nx:8,ny:4,mw:4,mh:2.25,lift:1,cDir:"v",cStart:"bl",cPat:"s",cPer:0,constr:"grond",cCost:0,proc:"auto",rot:"0",mask:[],dist:15});
+let walls=store.get("cse_walls",null)||[newWall(1)];
+let act=Math.min(store.get("cse_act",0),walls.length-1);
+const W_=()=>walls[act];
+const saveWalls=()=>{store.set("cse_walls",walls);store.set("cse_act",act)};
+
+function loadWall(){const w=W_();if(w.rot==null)w.rot="0";if(w.dist==null)w.dist=15;if(!w.mask)w.mask=[];WF.forEach(k=>{$(k).value=w[k]});$("mRow").hidden=w.method!=="m";$("cabRow").hidden=w.method==="m"}
+function readWall(){const w=W_();WF.forEach(k=>{w[k]=NUM.has(k)?(parseFloat($(k).value)||0):$(k).value});saveWalls()}
+
+function ratioName(w,h){
+  const r=w/h,std=[["16:9",16/9],["16:10",16/10],["4:3",4/3],["21:9",21/9],["32:9",32/9],["1:1",1],["2:1",2],["3:1",3],["9:16",9/16]];
+  const best=std.reduce((a,s)=>Math.abs(s[1]-r)<Math.abs(a[1]-r)?s:a);
+  return Math.abs(best[1]-r)/r<.03?"≈ "+best[0]:r.toFixed(2)+":1";
+}
+
+function compute(w,forced){
+  const p0=panelOf(w.panel);
+  const p=w.rot==="1"?{...p0,w:p0.h,h:p0.w,px:p0.py,py:p0.px,name:p0.name+" (gedraaid)"}:p0;
+  let nx=Math.max(1,w.nx|0), ny=Math.max(1,w.ny|0);
+  const RT=(RATIOS||{})[w.ratio];
+  if(w.method==="m"){nx=Math.max(1,Math.round(w.mw*1000/p.w));ny=Math.max(1,Math.round((RT?w.mw/RT:w.mh)*1000/p.h))}
+  else if(RT){ny=Math.max(1,Math.round(nx*p.w/(RT*p.h)))}
+  const MS=new Set((w.mask||[]).filter(k=>{const[a,b]=k.split(",").map(Number);return a<nx&&b<ny})),n=nx*ny-MS.size;
+  const W=nx*p.w/1000,H=ny*p.h/1000,A=n*p.w*p.h/1e6,RX=nx*p.px,RY=ny*p.py,pitch=p.w/p.px;
+  const autoPer=Math.max(1,Math.floor(650000/(p.px*p.py)));
+  const per=w.cPer>0?Math.min(w.cPer,autoPer):autoPer;
+  const ports=Math.ceil(n/per);
+  let pk=forced||w.proc;
+  if(pk==="auto")pk=["vx400","vx1000","vx2000"].find(k=>PROCS[k].ports>=ports)||"vx2000";
+  const pr=PROCS[pk], units=Math.max(Math.ceil(ports/pr.ports),Math.ceil(RX*RY/pr.px));
+  return {MS,masked:MS.size>0,w,p,nx,ny,n,W,H,A,RX,RY,pitch,per,autoPer,ports,pk,pr,units,lift:w.lift||0,
+    kg:n*p.kg,pAvg:n*p.avg/1000,pMax:n*p.max/1000,amp:n*p.max/230,g16:Math.ceil(n*p.max/2944),
+    diag:Math.sqrt(W*W+H*H)/0.0254};
+}
+
+function chainOrder(nx,ny,w){
+  const dir=w.cDir, st=w.cStart, snake=w.cPat==="s";
+  const fromRight=st[1]==="r", fromBottom=st[0]==="b", out=[];
+  if(dir==="v"){
+    for(let k=0;k<nx;k++){const i=fromRight?nx-1-k:k;
+      const down=snake?((k%2===0)?!fromBottom:fromBottom):!fromBottom;
+      for(let m=0;m<ny;m++)out.push([i,down?m:ny-1-m]);}
+  }else{
+    for(let k=0;k<ny;k++){const j=fromBottom?ny-1-k:k;
+      const right=snake?((k%2===0)?!fromRight:fromRight):!fromRight;
+      for(let m=0;m<nx;m++)out.push([right?m:nx-1-m,j]);}
+  }
+  const M=new Set(w.mask||[]);
+  return M.size?out.filter(([i,j])=>!M.has(i+","+j)):out;
+}
+const HUES=[225,150,30,330,190,90,270,0];
+
+function draw(r,pal){
+  const cs=getComputedStyle(WRAP),c=k=>pal?pal[k]:cs.getPropertyValue(k).trim();
+  const {nx,ny,p,W,H,per,w}=r, lift=r.lift, dark=c("--bg").startsWith("#0");
+  const VW=pal?900:(innerWidth<640?520:900),VH=420,pad=VW<900?40:60,base=VH-50;
+  const person=1.8, totalH=Math.max(lift+H,person)+.5, totalW=W+1.4;
+  const s=Math.min((VW-pad*2-40)/totalW,(base-34)/totalH);
+  const x0=pad+0.9*s, wy=base-(lift+H)*s, cw=p.w/1000*s, ch=p.h/1000*s, WX=W*s, HY=H*s;
+  const mono='font-family="JetBrains Mono,monospace"', mut=c("--muted"), ln=c("--line");
+  let o=`<line x1="20" y1="${base}" x2="${VW-20}" y2="${base}" stroke="${ln}" stroke-width="2"/>`;
+  // constructie
+  const truss=(x,y,wd,ht)=>{let t=`<rect x="${x}" y="${y}" width="${wd}" height="${ht}" fill="none" stroke="${mut}" stroke-width="1.2"/>`;
+    const horiz=wd>ht,L=horiz?wd:ht,st=Math.min(wd,ht);for(let a=0;a<L;a+=st){t+=horiz?`<line x1="${x+a}" y1="${y}" x2="${x+Math.min(a+st,L)}" y2="${y+ht}" stroke="${mut}" stroke-width=".8"/>`:`<line x1="${x}" y1="${y+a}" x2="${x+wd}" y2="${y+Math.min(a+st,L)}" stroke="${mut}" stroke-width=".8"/>`}return t};
+  const tw=Math.max(8,0.3*s);
+  if(w.constr==="hang"){o+=truss(x0-20,wy-46,WX+40,tw);for(const xx of[x0+WX*.2,x0+WX*.8])o+=`<line x1="${xx}" y1="${wy-46+tw}" x2="${xx}" y2="${wy}" stroke="${mut}" stroke-dasharray="3 3"/>`}
+  if(w.constr==="goal"){o+=truss(x0-tw-6,wy-46,tw,base-wy+46)+truss(x0+WX+6,wy-46,tw,base-wy+46)+truss(x0-tw-6,wy-46,WX+2*tw+12,tw)}
+  if(w.constr==="grond"&&lift>0){o+=`<rect x="${x0-10}" y="${wy+HY}" width="${WX+20}" height="${base-wy-HY}" fill="${ln}" opacity=".6"/>`}
+  if(w.constr==="statief"){for(const xx of[x0+WX*.2,x0+WX*.8])o+=`<path d="M${xx} ${wy+HY} V${base-20} M${xx} ${base-20} L${xx-24} ${base} M${xx} ${base-20} L${xx+24} ${base}" stroke="${mut}" stroke-width="2" fill="none"/>`}
+  if(w.constr==="trailer"){const th=Math.min(60,(base-wy-HY)*.7);o+=`<rect x="${x0-10}" y="${base-th-14}" width="${WX+20}" height="${th}" rx="4" fill="${ln}"/><circle cx="${x0+WX*.35}" cy="${base-10}" r="10" fill="${mut}"/><circle cx="${x0+WX*.65}" cy="${base-10}" r="10" fill="${mut}"/><line x1="${x0+WX/2}" y1="${wy+HY}" x2="${x0+WX/2}" y2="${base-th-14}" stroke="${mut}" stroke-width="4"/>`}
+  if(w.constr==="wand"){o+=`<rect x="${x0-30}" y="${Math.max(10,wy-30)}" width="${WX+60}" height="${base-Math.max(10,wy-30)}" fill="${ln}" opacity=".45"/>`}
+  // persoon
+  const px=pad, ph=person*s, hr=ph*.07;
+  o+=`<g fill="${mut}"><circle cx="${px}" cy="${base-ph+hr}" r="${hr}"/><rect x="${px-ph*.09}" y="${base-ph+hr*2.1}" width="${ph*.18}" height="${ph*.42}" rx="${ph*.04}"/><rect x="${px-ph*.075}" y="${base-ph*.47}" width="${ph*.065}" height="${ph*.47}"/><rect x="${px+ph*.01}" y="${base-ph*.47}" width="${ph*.065}" height="${ph*.47}"/></g>
+  <text x="${px}" y="${base+16}" text-anchor="middle" ${mono} font-size="11" fill="${mut}">1,80 m</text>`;
+  if(lift>0)o+=`<text x="${x0+WX+10}" y="${base-6}" ${mono} font-size="11" fill="${mut}">↑ ${fmt(lift,2)} m</text>`;
+  // panelen
+  if(r.masked)r.MS.forEach(k=>{const[i,j]=k.split(",").map(Number);
+    o+=`<rect x="${x0+i*cw+1}" y="${wy+j*ch+1}" width="${cw-2}" height="${ch-2}" fill="none" stroke="${mut}" stroke-dasharray="3 3" opacity=".55"/>`});
+  if(!pal)GEO={x0,wy,cw,ch,nx,ny};
+  const order=chainOrder(nx,ny,w), fs=Math.max(7,Math.min(12,cw*.28));
+  order.forEach(([i,j],k)=>{const h=HUES[Math.floor(k/per)%HUES.length];
+    o+=`<rect class="cellr" x="${x0+i*cw}" y="${wy+j*ch}" width="${cw}" height="${ch}" fill="hsl(${h} 80% ${dark?30:88}%)" stroke="${c("--cell-line")}" stroke-width="1"/>`});
+  for(let st=0;st<order.length;st+=per){
+    const seg=order.slice(st,st+per), h=HUES[Math.floor(st/per)%HUES.length], col=`hsl(${h} 75% ${dark?65:40}%)`;
+    o+=`<polyline points="${seg.map(([i,j])=>`${x0+i*cw+cw/2},${wy+j*ch+ch/2}`).join(" ")}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round" opacity=".85"/><circle cx="${x0+seg[0][0]*cw+cw/2}" cy="${wy+seg[0][1]*ch+ch/2}" r="${Math.max(3,Math.min(6,cw*.12))}" fill="${col}"/>`;
+  }
+  if(nx*ny<=200)order.forEach(([i,j],k)=>{o+=`<text x="${x0+i*cw+cw/2}" y="${wy+j*ch+ch/2-fs*.35}" text-anchor="middle" ${mono} font-size="${fs}" font-weight="600" fill="${c("--ink")}">${k+1}</text>`});
+  const nPorts=Math.ceil(order.length/per);
+  for(let q=0;q<Math.min(nPorts,Math.floor((VW-20)/70));q++){const h=HUES[q%HUES.length];
+    o+=`<rect x="${20+q*70}" y="${VH-22}" width="12" height="12" rx="2" fill="hsl(${h} 75% ${dark?65:40}%)"/><text x="${36+q*70}" y="${VH-12}" ${mono} font-size="11" fill="${mut}">Poort ${q+1}</text>`}
+  const ac=c("--accent");
+  o+=`<line x1="${x0}" y1="${wy-14}" x2="${x0+WX}" y2="${wy-14}" stroke="${ac}" stroke-width="1.5"/><line x1="${x0}" y1="${wy-20}" x2="${x0}" y2="${wy-8}" stroke="${ac}"/><line x1="${x0+WX}" y1="${wy-20}" x2="${x0+WX}" y2="${wy-8}" stroke="${ac}"/>
+  <text x="${x0+WX/2}" y="${wy-20}" text-anchor="middle" ${mono} font-size="14" font-weight="600" fill="${ac}">${fmt(W*1000)} mm</text>
+  <line x1="${x0+WX+14}" y1="${wy}" x2="${x0+WX+14}" y2="${wy+HY}" stroke="${ac}" stroke-width="1.5"/>
+  <text x="${x0+WX+22}" y="${wy+HY/2}" ${mono} font-size="14" font-weight="600" fill="${ac}" transform="rotate(90 ${x0+WX+22} ${wy+HY/2})" text-anchor="middle">${fmt(H*1000)} mm</text>`;
+  return o;
+}
+
+function renderTabs(){
+  $("tabs").innerHTML=walls.map((w,i)=>{const r=compute(w);return `<button type="button" class="tab" role="tab" data-i="${i}" aria-selected="${i===act}">${w.wName||"Scherm "+(i+1)}<small>${fmt(r.W,1)}×${fmt(r.H,1)}</small></button>`}).join("")+`<button type="button" class="tab" id="tabAdd" aria-label="Scherm toevoegen">+</button>`;
+}
+$("tabs").addEventListener("click",e=>{
+  if(e.target.closest("#tabAdd")){addWall();return}
+  const b=e.target.closest("[data-i]");if(!b)return;act=+b.dataset.i;saveWalls();loadWall();renderPanels();calc();
+
+});
+function addWall(copy){walls.push(copy?{...W_(),wName:W_().wName+" (kopie)"}:newWall(walls.length+1));act=walls.length-1;saveWalls();loadWall();renderPanels();calc();toast("Scherm toegevoegd")}
+$("wAdd").onclick=()=>addWall(false);
+$("wDup").onclick=()=>addWall(true);
+let delArm=0;
+function removeWall(i){
+  walls.splice(i,1);
+  if(!walls.length){walls=[newWall(1)];act=0}else act=Math.min(i>act?act:Math.max(0,act-1),walls.length-1);
+  saveWalls();loadWall();renderPanels();calc();
+}
+function wDelReset(){$("wDel").textContent="Verwijder dit scherm";$("wDel").classList.remove("danger");$("wDel").classList.add("ghost")}
+$("wDel").onclick=()=>{
+  if(Date.now()-delArm>5000){delArm=Date.now();$("wDel").textContent="Ja, verwijder "+(W_().wName||"dit scherm");$("wDel").classList.remove("ghost");$("wDel").classList.add("danger");toast("Tik nogmaals om te verwijderen");setTimeout(wDelReset,5000);return}
+  delArm=0;const nm=W_().wName;removeWall(act);wDelReset();toast((nm||"Scherm")+" verwijderd"+(walls.length===1&&walls[0].wName==="Scherm 1"?", nieuw leeg scherm gemaakt":""));
+};
+
+function renderPanels(){
+  const sel=W_().panel;
+  $("panels").innerHTML=all().map(p=>`<button type="button" class="pbtn" data-id="${p.id}" aria-pressed="${p.id===sel}">
+    ${p.demo?"":`<span class="x" data-del="${p.id}" title="Verwijder" role="button" aria-label="Verwijder paneel">×</span>`}
+    <strong>${(p.w/p.px).toFixed(2)} mm</strong>${p.name}<br>${p.w}×${p.h} mm
+    <br><span class="tag">${p.demo?"voorbeeld":"eigen"}${p.stock?" · "+p.stock+" st.":""}</span></button>`).join("");
+}
+$("panels").addEventListener("click",e=>{
+  const d=e.target.closest("[data-del]");
+  if(d){custom=custom.filter(p=>p.id!==d.dataset.del);savePanels();walls.forEach(w=>{if(w.panel===d.dataset.del)w.panel="d2"});saveWalls();renderPanels();calc();return}
+  const b=e.target.closest(".pbtn");if(!b)return;
+  W_().panel=b.dataset.id;store.set("cse_sel",b.dataset.id);saveWalls();renderPanels();calc();
+});
+$("addPanel").onclick=()=>{
+  const v=k=>parseFloat($(k).value)||0;
+  if(!v("pW")||!v("pH")||!v("pPx")||!v("pPy")){toast("Vul maat en pixels in");return}
+  const p={id:"c"+Date.now(),name:$("pName").value||("P"+(v("pW")/v("pPx")).toFixed(1)),type:$("pType").value,w:v("pW"),h:v("pH"),px:v("pPx"),py:v("pPy"),kg:v("pKg"),avg:v("pAvg"),max:v("pMax"),nits:v("pNits"),stock:v("pStock")};
+  custom.unshift(p);savePanels();W_().panel=p.id;saveWalls();renderPanels();calc();toast("Paneel opgeslagen");
+};
+SH.querySelectorAll(".step button").forEach(b=>b.onclick=()=>{const i=$(b.dataset.t);i.value=Math.max(1,(+i.value||1)+(+b.dataset.d));readWall();calc()});
+$("method").addEventListener("change",()=>{$("mRow").hidden=$("method").value!=="m";$("cabRow").hidden=$("method").value==="m"});
+function wfUpd(){const b=JSON.stringify(W_());readWall();if(JSON.stringify(W_())!==b)calc()}
+WF.forEach(k=>{$(k).addEventListener("input",wfUpd);$(k).addEventListener("change",wfUpd)});
+
+/* globaal: prijs, klant, schakelaars */
+const KF=["kPick","kNaam","kBedrijf","kAdres","kPc","kPlaats","kMail","kTel","kDatum","kLoc","kEind","kEvent"];
+const SW=["showPrice","showKlant","showTech","laptop","showKit","sndOn","litOn","camOn","litHaze","camStream"];
+const PF=["ppm","days","extra","build","trans","tech","resv","perCase","perPow","avPers","avEnv","avHours","sndType","sndMics","sndMon","sndPrice","litType","litUp","litMH","litPrice","camN","camMen","camPrice","avStaffPrice"];
+const saved=store.get("cse_form",{});
+[...KF,...PF].forEach(k=>{if(saved[k]!=null&&saved[k]!=="")$(k).value=saved[k]});
+SW.forEach(k=>{if(k in saved)$(k).checked=saved[k]});
+function saveForm(){const o={};[...KF,...PF].forEach(k=>o[k]=$(k).value);SW.forEach(k=>o[k]=$(k).checked);store.set("cse_form",o)}
+[...KF,...PF].forEach(k=>$(k).addEventListener("input",()=>{saveForm();calc()}));
+SW.forEach(k=>$(k).addEventListener("change",()=>{saveForm();calc()}));
+$("kClear").onclick=()=>{KF.forEach(k=>$(k).value="");saveForm();calc();toast("Klant leeggemaakt")};
+const toast=t=>{try{APPTOAST(t)}catch(e){}};
+
+let RS=[],PRICE=null,GEO=null,PLAN=null;
+function calc(){
+  RS=walls.map(w=>compute(w));
+  // automatisch: verdeel je eigen processors (1× VX400, 1× VX1000 Pro, 1× VX2000 Pro)
+  const taken=new Set(RS.filter(r=>r.w.proc!=="auto").map(r=>r.pk));
+  const GR={};RS.forEach((r,i)=>{if(r.w.group)(GR[r.w.group]=GR[r.w.group]||[]).push(i)});
+  Object.keys(GR).sort().forEach(gk=>{const idx=GR[gk],ports=idx.reduce((a,i)=>a+RS[i].ports,0),man=idx.map(i=>RS[i].w.proc).find(x=>x!=="auto");
+    let pk=man;if(!pk){const fit=["vx400","vx1000","vx2000"].filter(k=>PROCS[k].ports>=ports);pk=fit.find(k=>!taken.has(k))||fit[0]||"vx2000"}
+    taken.add(pk);idx.forEach(i=>{RS[i]=compute(RS[i].w,pk)})});
+  RS.map((r,i)=>[r,i]).filter(([r])=>r.w.proc==="auto"&&!r.w.group).sort((x,y)=>y[0].ports-x[0].ports).forEach(([r,i])=>{
+    const fit=["vx400","vx1000","vx2000"].filter(k=>PROCS[k].ports>=r.ports);
+    const pk=fit.find(k=>!taken.has(k))||fit[0]||"vx2000";taken.add(pk);RS[i]=compute(r.w,pk);
+  });
+  const r=RS[act],p=r.p,g=gcd(r.RX,r.RY),stockWarn=p.stock&&RS.filter(x=>x.p.id===p.id).reduce((a,x)=>a+x.n,0)>p.stock;
+  const S=[
+    ["Maat",fmt(r.W,2)+" × "+fmt(r.H,2),"m"],["Oppervlak",fmt(r.A,2),"m²"],["Resolutie",r.RX+" × "+r.RY,"px"],
+    ["Pixels",fmt(r.RX*r.RY/1e6,2),"Mpx"],["Pitch",fmt(r.pitch,2),"mm"],["Panelen",r.n+"",r.nx+"×"+r.ny+(stockWarn?" · te weinig":""),stockWarn?"warn":""],
+    ["Gewicht",fmt(r.kg),"kg"],["Stroom gem.",fmt(r.pAvg,2),"kW"],["Stroom max",fmt(r.pMax,2),"kW"],
+    ["Stroom max",fmt(r.amp,1),"A @230V"],["Groepen 16A",r.g16+"",r.g16>3?"of 32A 3-fase":"",r.g16>3?"warn":""],
+    ["Diagonaal",fmt(r.diag),"inch"],["Verhouding",ratioName(r.RX,r.RY),(r.RX/g)+":"+(r.RY/g)],
+    ["Min. kijkafstand",fmt(r.pitch,1),"m"],["Ideaal vanaf",fmt(r.pitch*3,1),"m"],
+    ["Helderheid",fmt(p.nits),"nits"],[r.pr.name.replace("NovaStar ",""),r.ports+" / "+r.pr.ports*r.units,"poorten",r.units>1?"warn":"ok"],
+    ["Bovenkant",fmt(r.lift+r.H,2),"m"]
+  ];
+  $("stats").innerHTML=S.map(s=>`<div class="stat ${s[3]||""}"><span class="lbl">${s[0]}</span><b>${s[1]}<small>${s[2]}</small></b></div>`).join("");
+  $("draw").setAttribute("viewBox",`0 0 ${innerWidth<640?520:900} 420`);$("draw").innerHTML=draw(r);
+  $("cInfo").textContent=`Max ${r.autoPer} panelen per poort (650.000 px). Nu ${r.per} per poort → ${r.ports} datakabel${r.ports>1?"s":""}.`+(r.w.cPer>r.autoPer?" Ingevuld aantal te hoog, teruggezet naar max.":"");
+  $("pInfo").textContent=`${r.pr.name}: ${r.pr.ports} poorten, ${fmt(r.pr.px/1e6,1)} Mpx. Dit scherm heeft ${r.ports} poort${r.ports>1?"en":""} nodig`+(r.units>1?` → ${r.units} stuks of kies een grotere processor.`:", past.");
+  renderTabs();
+  $("shapeInfo").textContent=(r.w.rot==="1"?"Panelen gedraaid: "+r.p.w+"×"+r.p.h+" mm. ":"")+(r.masked?`Vrije vorm: ${r.n} van ${r.nx*r.ny} panelen, ${fmt(r.A,2)} m² LED.`:"");
+
+  // prijs
+  const ppm=+$("ppm").value||0, days=Math.max(1,+$("days").value||1), ex=(+$("extra").value||0)/100;
+  const L=[],R=[],r2=n=>Math.round(n*100)/100;let huur=0;
+  RS.forEach((x,i)=>{const v=x.A*ppm,nm=x.w.wName||"Scherm "+(i+1);huur+=v;L.push([nm+" ("+fmt(x.A,2)+" m²)",v]);
+    R.push({oms:"Huur LED-wall "+nm+": "+x.p.name+", "+fmt(x.W,2)+" × "+fmt(x.H,2)+" m — prijs per m², eerste dag",aantal:r2(x.A),prijs:ppm});
+    if(x.w.cCost){L.push(["  Constructie: "+CONSTR[x.w.constr],x.w.cCost]);R.push({oms:"Constructie "+nm+": "+CONSTR[x.w.constr],aantal:1,prijs:x.w.cCost})}});
+  let AV=null;try{if(window.AVREADY){AV=avCalc();renderAV(AV)}}catch(e){console.error(e)}
+  if(AV)AV.lines.forEach(l=>{L.push([l[0],l[1]]);R.push({oms:l[0],aantal:1,prijs:r2(l[1])});if(l[2]==="eq")huur+=l[1]});
+  if(days>1){L.push(["Extra dagen ("+(days-1)+"× "+Math.round(ex*100)+"%)",huur*ex*(days-1)]);R.push({oms:"Extra huurdag ("+Math.round(ex*100)+"% van dag 1)",aantal:days-1,prijs:r2(huur*ex)})}
+  const build=+$("build").value||0,trans=+$("trans").value||0,tech=+$("tech").value||0;
+  if(build){L.push(["Op- en afbouw",build]);R.push({oms:"Op- en afbouw",aantal:1,prijs:build})}
+  if(trans){L.push(["Transport",trans]);R.push({oms:"Transport",aantal:1,prijs:trans})}
+  if(tech){L.push(["Techniek/operator",tech]);R.push({oms:"Techniek/operator",aantal:1,prijs:tech})}
+  const sub=L.reduce((a,l)=>a+l[1],0),btw=sub*.21;
+  PRICE={L,R,sub,btw,days,AV};
+  $("lines").innerHTML=[...L,["Subtotaal excl. btw",sub],["Btw 21%",btw]].map(l=>`<div><span>${l[0]}</span><span>${eur(l[1])}</span></div>`).join("");
+  $("tot").textContent=eur(sub+btw);
+  const use={};try{buildPlan().units.forEach(u=>use[u.pk]=(use[u.pk]||0)+1)}catch(e){RS.forEach(x=>use[x.pk]=(use[x.pk]||0)+x.units)}
+  const over=Object.entries(use).filter(([k,v])=>v>1);
+  $("procUse").textContent="Processors in deze offerte: "+Object.entries(use).map(([k,v])=>v+"× "+PROCS[k].name.replace("NovaStar ","")).join(", ")+(over.length?". Let op: je hebt van elk type er één, verdeel de schermen over VX400, VX1000 Pro en VX2000 Pro.":"");
+  try{PLAN=buildPlan();$("schema").innerHTML=drawSchema(PLAN).svg}catch(e){}
+  if(window.KITREADY){try{renderKit()}catch(e){console.error(e)}}
+  if(window.OVREADY){try{renderOverview()}catch(e){console.error(e)}}
+  if(window.OVREADY){try{updDirty()}catch(e){}}
+  if(window.RATIOREADY){try{ratioUI(RS[act])}catch(e){console.error(e)}}
+  $("quote").value=buildText();
+  try{if(window.LWKOPPEL)renderKoppel()}catch(e){console.error(e)}
+}
+
+/* tekst + pdf */
+let CUR=store.get("cse_cur",null);
+const nr=()=>LINKNR()||(CUR&&CUR.nr?CUR.nr:"concept");
+const nrKey=()=>"cse_nr_"+new Date().getFullYear();
+const nrPre=()=>store.get("cse_nr_pre","CSE-{jaar}-");
+const nrFmt=n=>nrPre().replace(/\{jaar\}/gi,new Date().getFullYear())+String(n).padStart(3,"0");
+var NRCUSTOM=null;
+const nextNr=()=>nrFmt(store.get(nrKey(),0)+1);
+const nrNew=()=>{const n=store.get(nrKey(),0)+1;store.set(nrKey(),n);return nrFmt(n)};
+const dNL=v=>v?new Date(v+"T12:00").toLocaleDateString("nl-NL",{day:"numeric",month:"long",year:"numeric"}):"";
+const klant=()=>[$("kNaam").value,$("kBedrijf").value,$("kAdres").value,[$("kPc").value,$("kPlaats").value].filter(Boolean).join(" "),$("kMail").value,$("kTel").value].filter(Boolean);
+const ev=()=>{const a=[];if($("kDatum").value)a.push("Datum: "+dNL($("kDatum").value));if($("kLoc").value)a.push("Locatie: "+$("kLoc").value);return a};
+function specLines(r){
+  const p=r.p,out=[
+   ["Scherm",p.name+" ("+p.type+")"],
+   ["Afmeting",fmt(r.W,2)+" × "+fmt(r.H,2)+" m ("+fmt(r.A,2)+" m² LED)"],
+   ...(r.w.group?[(()=>{const o=RS.filter(x=>x.w.group===r.w.group&&x!==r).map(x=>x.w.wName);return ["Koppeling","groep "+r.w.group+(o.length?" met "+o.join(", "):" (nog geen andere schermen)")+", op "+r.pr.name.replace("NovaStar ","")]})()]:[]),
+   ...(r.masked?[["Vorm","vrije vorm, "+r.n+" panelen in raster "+r.nx+" × "+r.ny]]:[]),
+   ["Constructie",CONSTR[r.w.constr]+(r.lift?", onderkant op "+fmt(r.lift,2)+" m":"")],
+   ["Resolutie",r.RX+" × "+r.RY+" pixels ("+ratioName(r.RX,r.RY)+")"],
+   ["Helderheid",fmt(p.nits)+" nits"],
+   ["Kijkafstand","vanaf "+fmt(r.pitch,1)+" m, ideaal vanaf "+fmt(r.pitch*3,1)+" m"]];
+  if($("showTech").checked)out.push(
+   ["Panelen",r.n+" stuks ("+r.nx+" × "+r.ny+"), pitch "+fmt(r.pitch,2)+" mm"],
+   ["Gewicht","ca. "+fmt(r.kg)+" kg"],
+   ["Stroom","gem. "+fmt(r.pAvg,2)+" kW / max "+fmt(r.pMax,2)+" kW · "+r.g16+"× 16A groep"],
+   ["Aansturing",(r.units>1?r.units+"× ":"")+r.pr.name+", "+r.ports+" datapoort"+(r.ports>1?"en":"")]);
+  return out;
+}
+function buildText(){
+  if(!RS.length||!PRICE)return "";
+  let t="Offerte LED-wall · Crystal Screen Events\n";
+  if($("showKlant").checked){const k=klant();if(k.length)t+="\nVoor:\n"+k.join("\n")+"\n";}
+  const e=ev();if(e.length)t+="\n"+e.join("\n")+"\n";
+  RS.forEach((r,i)=>{t+="\n— "+(r.w.wName||"Scherm "+(i+1))+" —\n"+specLines(r).map(l=>l[0]+": "+l[1]).join("\n")+"\n"});
+  if(PRICE&&PRICE.AV&&PRICE.AV.sum.length)t+="\nLicht, geluid & camera ("+PRICE.AV.P+" personen, "+(PRICE.AV.out?"buiten":"binnen")+"):\n"+PRICE.AV.sum.map(x=>"- "+x).join("\n")+"\n";
+  if($("showTech").checked&&PLAN)t+="\nAansluiting:\n"+schemaText(PLAN)+"\n";
+  try{if($("showKit").checked&&window.KITREADY)t+="\nPaklijst:"+kitText()+"\n"}catch(e){}
+  if($("showPrice").checked)t+="\n"+PRICE.L.map(l=>l[0].trim()+": "+eur(l[1])).join("\n")+"\nSubtotaal excl. btw: "+eur(PRICE.sub)+"\nTotaal incl. btw: "+eur(PRICE.sub+PRICE.btw)+"\n";
+  return t+"\nCrystal Screen Events · Romeinenweg 47 G, 5349 AL Oss · 06 31 33 31 19 · info@crystalscreenevents.nl";
+}
+const LIGHT={"--bg":"#ffffff","--panel":"#ffffff","--ink":"#141a24","--muted":"#5d6878","--line":"#d5dbe4","--accent":"#2b5cff","--cell":"#e6ecff","--cell-line":"#9fb3ff"};
+const svgPng=r=>new Promise(res=>{
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="1800" height="840"><rect width="900" height="420" fill="#fff"/>${draw(r,LIGHT)}</svg>`;
+  const img=new Image();
+  img.onload=()=>{const cv=document.createElement("canvas");cv.width=1800;cv.height=840;cv.getContext("2d").drawImage(img,0,0);res(cv.toDataURL("image/png"))};
+  img.onerror=()=>res(null);img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
+});
+let LOGO=null,LOGO_R=103/835;
+const logoData=()=>LOGO?Promise.resolve(LOGO):new Promise(res=>{const img=new Image();img.onload=()=>{const cv=document.createElement("canvas");cv.width=img.naturalWidth;cv.height=img.naturalHeight;LOGO_R=img.naturalHeight/img.naturalWidth;cv.getContext("2d").drawImage(img,0,0);try{LOGO=cv.toDataURL("image/png")}catch(e){LOGO=null}res(LOGO)};img.onerror=()=>res(null);img.src=(typeof CRYSTAL_LOGO!=="undefined"&&CRYSTAL_LOGO)||""});
+async function makePdf(){
+  if(!window.jspdf){toast("PDF-module niet geladen. Herlaad de pagina met internet aan.");return null}
+  const {jsPDF}=window.jspdf,d=new jsPDF({unit:"mm",format:"a4"}),num=nr();
+  const T=v=>Array.isArray(v)?v.map(T):String(v).replace(/≈ ?/g,"ca. ").replace(/²/g,"2").replace(/—/g,"-").replace(/[^\x00-\xff€]/g,"");
+  const _t=d.text.bind(d);d.text=(v,...a)=>_t(T(v),...a);
+  const blue=[43,92,255],ink=[20,26,36],mut=[93,104,120];
+  const head=()=>{d.setFillColor(...blue);d.rect(0,0,210,4,"F")};
+  const need=h=>{if(y+h>280){d.addPage();head();y=16}};
+  head();
+  const logo=await logoData();
+  if(logo)d.addImage(logo,"PNG",15,9,70,70*LOGO_R);
+  d.setFont("helvetica","bold");d.setFontSize(18);d.setTextColor(...ink);d.text("Offerte LED-wall",15,logo?28:20);
+  d.setFont("helvetica","normal");d.setFontSize(9);d.setTextColor(...mut);
+  d.text(["Crystal Screen Events","Romeinenweg 47 G, 5349 AL Oss","06 31 33 31 19 · info@crystalscreenevents.nl","KvK 99944529"],195,14,{align:"right"});
+  d.text("Nummer: "+num+"   ·   Datum: "+new Date().toLocaleDateString("nl-NL"),15,logo?34:27);
+  let y=logo?44:38;
+  const k=$("showKlant").checked?klant():[],e=ev();
+  if(k.length||e.length){
+    d.setFontSize(8);d.setTextColor(...mut);if(k.length)d.text("KLANT",15,y);if(e.length)d.text("EVENEMENT",110,y);
+    d.setFontSize(10);d.setTextColor(...ink);d.text(k,15,y+5);d.text(e.map(s=>s.replace(/^.*?: /,"")),110,y+5);
+    y+=8+Math.max(k.length,e.length)*4.6;
+  }
+  for(let i=0;i<RS.length;i++){
+    const r=RS[i],sp=specLines(r);
+    need(98+sp.length*5.4);
+    d.setFont("helvetica","bold");d.setFontSize(12);d.setTextColor(...ink);d.text(r.w.wName||"Scherm "+(i+1),15,y);d.setFont("helvetica","normal");y+=3;
+    const png=await svgPng(r);if(png){d.addImage(png,"PNG",15,y,180,84);y+=88}
+    d.setFontSize(10);
+    sp.forEach(([a,b])=>{d.setTextColor(...mut);d.text(a,15,y);d.setTextColor(...ink);d.text(b,55,y);y+=5.4});
+    y+=6;
+  }
+  if(PRICE.AV&&PRICE.AV.sum.length){
+    need(14+PRICE.AV.sum.length*10);d.setFont("helvetica","bold");d.setFontSize(12);d.setTextColor(...ink);d.text("Licht, geluid & camera",15,y);d.setFont("helvetica","normal");y+=2;
+    d.setFontSize(9);d.setTextColor(...mut);d.text(PRICE.AV.P+" personen, "+(PRICE.AV.out?"buiten":"binnen"),15,y+4);y+=9;d.setFontSize(10);d.setTextColor(...ink);
+    PRICE.AV.sum.forEach(x=>{const ls=d.splitTextToSize(T(x),178);need(ls.length*5);_t(ls,15,y);y+=ls.length*4.8+1.2});y+=6;
+  }
+  if($("showPrice").checked){
+    need(20+PRICE.L.length*5.4+20);
+    d.setFontSize(8);d.setTextColor(...mut);d.text("PRIJS",15,y);y+=5;d.setFontSize(10);
+    [...PRICE.L,["Subtotaal excl. btw",PRICE.sub],["Btw 21%",PRICE.btw]].forEach(([a,b])=>{d.setTextColor(...ink);d.text(a.trim(),a.startsWith(" ")?19:15,y);d.text(eur(b),195,y,{align:"right"});y+=5.4});
+    d.setDrawColor(213,219,228);d.line(15,y-2,195,y-2);y+=4;
+    d.setFont("helvetica","bold");d.setFontSize(13);d.text("Totaal incl. btw",15,y);d.text(eur(PRICE.sub+PRICE.btw),195,y,{align:"right"});d.setFont("helvetica","normal");
+  }
+  if($("showTech").checked&&PLAN){
+    d.addPage();head();
+    d.setFont("helvetica","bold");d.setFontSize(16);d.setTextColor(...ink);d.text("Aansluitschema",15,18);d.setFont("helvetica","normal");
+    const sc=drawSchema(PLAN,LIGHT);
+    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/png"))};img.onerror=()=>res(null);
+      img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(sc.svg.replace('style="width:100%;height:auto;display:block"','width="'+sc.VW+'" height="'+sc.H+'"'))});
+    if(png){let w=180,h=w*sc.H/sc.VW;if(h>258){h=258;w=h*sc.VW/sc.H}d.addImage(png,"PNG",(210-w)/2,24,w,h)}
+  }
+  const pages=d.getNumberOfPages();
+  for(let pg=1;pg<=pages;pg++){d.setPage(pg);d.setFontSize(8);d.setTextColor(...mut);d.text("Geldig 14 dagen. Stroomvoorziening en vrije opbouwruimte op locatie door opdrachtgever.",15,289);d.text(pg+"/"+pages,195,289,{align:"right"})}
+  const naam=($("kNaam").value||$("kBedrijf").value||"klant").replace(/[^\w\- ]+/g,"").trim().replace(/\s+/g,"-");
+  return {blob:d.output("blob"),name:`Offerte-LED-wall-${naam}-${num.replace(/[\/\\:*?"<>|]/g,"-")}.pdf`,doc:d};
+}
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+let lastUrl=null;
+function showLink(r){if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=URL.createObjectURL(r.blob);const l=$("pdfLink");l.href=lastUrl;l.hidden=false;l.textContent="PDF openen: "+r.name;return lastUrl}
+let DL=null;
+try{if(window.claude&&window.claude.use)window.claude.use("downloads").then(d=>{DL=d}).catch(()=>{})}catch(_){}
+async function dlSave(name,data){
+  if(!DL)return false;
+  try{await DL.save({filename:name,data});toast("Opgeslagen: "+name)}
+  catch(e){toast(e&&e.code==="declined"?"Opslaan geannuleerd":"Opslaan lukte niet ("+(e&&e.code||"fout")+")")}
+  return true;
+}
+async function savePdf(r){
+  if(await dlSave(r.name,r.blob))return;
+  const url=showLink(r);
+  if(isIOS){
+    const file=new File([r.blob],r.name,{type:"application/pdf"});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      try{await navigator.share({files:[file]});toast("Kies 'Bewaar in Bestanden' om op te slaan");return}catch(e){if(e.name==="AbortError")return}
+    }
+    window.open(url,"_blank");toast("PDF geopend, tik op Deel → Bewaar in Bestanden");return;
+  }
+  const a=document.createElement("a");a.href=url;a.download=r.name;a.rel="noopener";document.body.appendChild(a);a.click();a.remove();
+  toast("PDF opgeslagen in Downloads. Lukt het niet? Tik op 'PDF openen'.");
+}
+$("pdfDl").onclick=async()=>{const r=await makePdf();if(r)await savePdf(r)};
+$("pdfShare").onclick=async()=>{
+  const r=await makePdf();if(!r)return;
+  if(DL){await savePdf(r);return}
+  const file=new File([r.blob],r.name,{type:"application/pdf"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:"Offerte LED-wall",text:"Offerte LED-wall van Crystal Screen Events"});toast("Gedeeld")}
+    catch(e){if(e.name!=="AbortError")toast("Delen lukte niet, gebruik PDF downloaden")}
+  }else{await savePdf(r)}
+};
+const phone=()=>{let t=$("kTel").value.replace(/\D/g,"");if(t.startsWith("06"))t="31"+t.slice(1);if(t.startsWith("0031"))t=t.slice(2);return t};
+$("wa").onclick=()=>window.open("https://wa.me/"+phone()+"?text="+encodeURIComponent(buildText()),"_blank");
+$("mail").onclick=()=>{location.href="mailto:"+encodeURIComponent($("kMail").value)+"?subject="+encodeURIComponent("Offerte LED-wall Crystal Screen Events")+"&body="+encodeURIComponent(buildText())};
+$("copy").onclick=()=>{const t=buildText();navigator.clipboard.writeText(t).then(()=>toast("Gekopieerd")).catch(()=>{$("quote").select();toast("Geselecteerd, kopieer handmatig")})};
+
+let deferred=null;
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;$("install").hidden=false});
+$("install").onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice;deferred=null;$("install").hidden=true};
+let rz;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(calc,200)});
+
+loadWall();renderPanels();calc();
+/* opdrachten */
+let JOBS=store.get("cse_jobs",[]);
+const saveJobs=()=>{store.set("cse_jobs",JOBS);store.set("cse_cur",CUR);renderJobs()};
+function snapshot(){const f={};[...KF,...PF].forEach(k=>f[k]=$(k).value);SW.forEach(k=>f[k]=$(k).checked);return f}
+function jobFrom(id,nrv){return {act,id,nr:nrv,saved:new Date().toISOString(),walls:JSON.parse(JSON.stringify(walls)),form:snapshot(),
+  klant:$("kNaam").value||$("kBedrijf").value||"Zonder naam",plaats:$("kPlaats").value||$("kLoc").value,datum:$("kDatum").value,
+  total:PRICE?PRICE.sub+PRICE.btw:0,m2:RS.reduce((a,r)=>a+r.A,0)}}
+function saveJob(asCopy){
+  const exists=CUR&&JOBS.find(j=>j.id===CUR.id);
+  if(exists&&!asCopy){const j=jobFrom(CUR.id,CUR.nr);JOBS[JOBS.indexOf(exists)]=j;toast("Opdracht "+j.nr+" bijgewerkt")}
+  else{const j=jobFrom("j"+Date.now(),(!asCopy&&NRCUSTOM)?NRCUSTOM:nrNew());NRCUSTOM=null;JOBS.unshift(j);CUR={id:j.id,nr:j.nr};toast(asCopy?"Kopie opgeslagen als "+j.nr:"Opgeslagen als "+j.nr)}
+  saveJobs();calc();
+}
+function openJob(id){
+  const j=JOBS.find(x=>x.id===id);if(!j)return;
+  walls=JSON.parse(JSON.stringify(j.walls));act=Math.min(j.act||0,walls.length-1);saveWalls();
+  [...KF,...PF].forEach(k=>{$(k).value=(j.form[k]==null?"":j.form[k])});SW.forEach(k=>{if(k in j.form)$(k).checked=j.form[k]});saveForm();
+  CUR={id:j.id,nr:j.nr};saveJobs();loadWall();renderPanels();calc();toast("Opdracht "+j.nr+" geopend");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function newJob(){
+  NRCUSTOM=null;walls=[newWall(1)];act=0;saveWalls();KF.forEach(k=>$(k).value="");saveForm();CUR=null;saveJobs();loadWall();renderPanels();calc();toast("Nieuwe opdracht gestart");
+}
+let delId=null,delT=0,guardT=0;
+function isDirty(){
+  if(!CUR)return !!NRCUSTOM||walls.length>1||KF.some(k=>$(k).value)||walls[0].mask&&walls[0].mask.length>0;
+  const j=JOBS.find(x=>x.id===CUR.id);if(!j)return true;
+  return j.nr!==CUR.nr||JSON.stringify(j.walls)!==JSON.stringify(walls)||JSON.stringify(j.form)!==JSON.stringify(snapshot());
+}
+function guard(fn){if(isDirty()&&Date.now()-guardT>3000){guardT=Date.now();toast("Let op: niet opgeslagen wijzigingen! Tik nogmaals om toch door te gaan, of tik eerst op Opslaan.");return}guardT=0;fn()}
+function updDirty(){if(document.activeElement!==$("oNr"))$("oNr").value=nr();if(window.nrSettingsUI&&![$("nrPre"),$("nrNext")].includes(document.activeElement))nrSettingsUI();const d=isDirty();if(!CUR){$("oSave").textContent="Opslaan";$("oSave").classList.remove("ghost");$("curInfo").textContent="Nieuwe opdracht, nog niet opgeslagen.";return}$("oSave").textContent=d?"Opslaan ●":"Opgeslagen ✓";$("oSave").classList.toggle("ghost",!d);
+  $("curInfo").textContent=(CUR?"Open: "+CUR.nr+". ":"Nieuwe opdracht. ")+(d?"Er zijn wijzigingen die nog niet zijn opgeslagen.":"Alles is opgeslagen.");}
+function renderJobs(){
+  $("oList").textContent="Opgeslagen ("+JOBS.length+")";
+  updDirty();
+  const q=($("oSearch").value||"").toLowerCase();
+  const list=JOBS.filter(j=>!q||[j.klant,j.plaats,j.nr].join(" ").toLowerCase().includes(q));
+  $("oItems").innerHTML=list.length?list.map(j=>`<div class="oitem" role="button" tabindex="0" data-id="${j.id}" aria-current="${CUR&&CUR.id===j.id}">
+    <b>${j.klant.replace(/</g,"&lt;")}</b><span class="amt">${eur(j.total)}</span>
+    <span>${j.nr} · ${j.datum?dNL(j.datum):new Date(j.saved).toLocaleDateString("nl-NL")}${j.plaats?" · "+j.plaats.replace(/</g,"&lt;"):""} · ${j.walls.length} scherm${j.walls.length>1?"en":""}, ${fmt(j.m2,1)} m²</span>
+    <button type="button" class="del" data-del="${j.id}">${delId===j.id&&Date.now()-delT<3000?"Zeker? Tik nogmaals":"Verwijder"}</button></div>`).join(""):'<p class="note">Nog geen opgeslagen opdrachten. Vul een offerte in en tik op Opslaan.</p>';
+}
+$("oItems").addEventListener("click",e=>{
+  const d=e.target.closest("[data-del]");
+  if(d){e.stopPropagation();const id=d.dataset.del;
+    if(delId===id&&Date.now()-delT<3000){JOBS=JOBS.filter(j=>j.id!==id);if(CUR&&CUR.id===id)CUR=null;delId=null;saveJobs();toast("Opdracht verwijderd")}
+    else{delId=id;delT=Date.now();renderJobs();setTimeout(renderJobs,3100)}return}
+  const it=e.target.closest(".oitem");if(it){if(CUR&&CUR.id===it.dataset.id)return;guard(()=>openJob(it.dataset.id))}
+});
+$("oItems").addEventListener("keydown",e=>{if(e.key==="Enter"){const it=e.target.closest(".oitem");if(it)openJob(it.dataset.id)}});
+$("oSave").onclick=()=>saveJob(false);
+$("oCopy").onclick=()=>saveJob(true);
+$("oNew").onclick=()=>guard(newJob);
+$("oList").onclick=()=>{$("oPanel").hidden=!$("oPanel").hidden;renderJobs()};
+$("oSearch").addEventListener("input",renderJobs);
+$("oBackup").onclick=()=>{
+  const blob=new Blob([JSON.stringify({app:"cse-ledwall",v:1,date:new Date().toISOString(),jobs:JOBS,panels:custom,form:snapshot()},null,1)],{type:"application/json"});
+  const name="CSE-opdrachten-backup-"+new Date().toISOString().slice(0,10)+".json";
+  if(DL){dlSave(name,blob);return}
+  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);toast("Backup gedownload ("+JOBS.length+" opdrachten)");
+};
+$("oRestore").onchange=e=>{
+  const f=e.target.files[0];if(!f)return;const rd=new FileReader();
+  rd.onload=()=>{try{const d=JSON.parse(rd.result);if(!Array.isArray(d.jobs))throw 0;
+    const have=new Set(JOBS.map(j=>j.id));let n=0;d.jobs.forEach(j=>{if(!have.has(j.id)){JOBS.push(j);n++}});
+    if(Array.isArray(d.panels)){const hp=new Set(custom.map(p=>p.id));d.panels.forEach(p=>{if(!hp.has(p.id))custom.push(p)});savePanels();renderPanels()}
+    JOBS.sort((a,b)=>b.saved.localeCompare(a.saved));saveJobs();toast(n+" opdrachten teruggezet")}
+   catch(err){toast("Dit is geen geldig backupbestand")}};
+  rd.readAsText(f);e.target.value="";
+};
+renderJobs();
+
+/* installatie: paklijst + instructies */
+var UTP_L=[5,10,15,20,30,50,75,100];
+var CONSTR_HOW={
+  grond:"Zet de grondstack-frames/steunen waterpas neer (1 per kolom) en zet ze vast met ballast. Plaats de onderste rij panelen eerst.",
+  hang:"Hang de truss op de juiste hoogte met takels. Hang de hangbars (1 per kolom) aan de truss en bouw de panelen van boven naar beneden.",
+  goal:"Bouw het truss-frame (2 staanders + ligger) plat op de grond, zet het rechtop met base plates en ballast. Hang de panelen aan de ligger, van boven naar beneden.",
+  statief:"Zet de statieven/standaards waterpas en vergrendel ze. Monteer de draagbalk en zet de panelen er op, van onder naar boven.",
+  trailer:"Zet de trailer waterpas met de steunpoten, sluit de stroom aan en hef het scherm volgens de handleiding van de trailer.",
+  wand:"Monteer de wandbeugels (1 per kolom) waterpas tegen de wand en controleer de draagkracht. Hang de panelen van onder naar boven."
+};
+function kitOpts(){return {resv:Math.max(0,+$("resv").value||0),perCase:Math.max(1,+$("perCase").value||6),perPow:Math.max(0,+$("perPow").value||0),laptop:$("laptop").checked}}
+function powPer(r,o){return o.perPow>0?o.perPow:Math.max(1,Math.floor(2944/Math.max(1,r.p.max)))}
+function buildKit(){
+  const o=kitOpts(),pl=PLAN||buildPlan(),items=new Map();
+  const add=(grp,name,qty,note)=>{if(qty<=0)return;const k=grp+"|"+name;const it=items.get(k)||{grp,name,qty:0,note:note||""};it.qty+=qty;if(note&&!it.note)it.note=note;items.set(k,it)};
+  const panels={};
+  RS.forEach((r,i)=>{
+    const nm=r.w.wName||"Scherm "+(i+1), id=r.p.name.replace(" (gedraaid)","");
+    panels[id]=(panels[id]||0)+r.n;
+    // data
+    const dist=r.w.dist==null||r.w.dist===""?15:parseFloat(r.w.dist)||0, need=dist+r.H+r.lift+3, L=UTP_L.find(x=>x>=need);
+    add("Data","UTP Cat6 "+(L?L+" m":"> 100 m"),r.ports,L?"regie → eerste paneel per poort":"te lang voor UTP: gebruik glasvezel + converter");
+    add("Data","UTP/RJ45 doorlus-kabel kort",Math.max(0,r.n-r.ports),"paneel → paneel");
+    // stroom
+    const per=powPer(r,o),ch=Math.ceil(r.n/per);
+    add("Stroom","Voedingskabel powerCON → Schuko/CEE",ch,"1 per stroomketting ("+per+" pan. max)");
+    add("Stroom","powerCON doorlus-kabel kort",Math.max(0,r.n-ch),"paneel → paneel");
+    // constructie
+    const W=r.W,c=r.w.constr;
+    if(c==="grond"){add("Constructie","Grondstack frame / steun",r.nx,nm);add("Constructie","Ballast (tegel/zak)",r.nx*2,nm)}
+    if(c==="hang"){add("Constructie","Truss 2 m",Math.ceil((W+1)/2),nm);add("Constructie","Hangbar / bumper",r.nx,nm);add("Constructie","Takel / kettingtakel",Math.max(2,Math.ceil(W/3)+1),nm);add("Constructie","Spanset + sluiting",Math.max(2,Math.ceil(W/3)+1)*2,nm)}
+    if(c==="goal"){const h=r.H+r.lift+0.5;add("Constructie","Truss 2 m",Math.ceil((W+1)/2)+2*Math.ceil(h/2),nm+" (ligger + 2 staanders)");add("Constructie","Base plate",2,nm);add("Constructie","Hangbar / bumper",r.nx,nm);add("Constructie","Ballast (tegel/zak)",4,nm)}
+    if(c==="statief"){add("Constructie","Statief / standaard",Math.max(2,Math.ceil(W/1.5)),nm);add("Constructie","Draagbalk",1,nm)}
+    if(c==="wand"){add("Constructie","Wandbeugel",r.nx,nm)}
+    if(c==="trailer"){add("Constructie","LED-trailer",1,nm)}
+  });
+  Object.keys(panels).forEach(id=>{
+    const n=panels[id],res=o.resv>0?Math.max(1,Math.ceil(n*o.resv/100)):0;
+    add("Panelen","LED-paneel "+id,n,"in het scherm");
+    if(res)add("Panelen","Reserve paneel "+id,res,o.resv+"%");
+    add("Panelen","Flightcase "+id,Math.ceil((n+res)/o.perCase),o.perCase+" panelen per case");
+  });
+  // aansturing
+  pl.units.forEach(u=>add("Aansturing",PROCS[u.pk].name,1,u.used+" van "+PROCS[u.pk].ports+" poorten"));
+  const N=pl.units.length;
+  if(N>1){add("Aansturing","HDMI-splitter 1 → "+(N<=2?2:N<=4?4:8),1,"");add("Aansturing","HDMI-kabel 2 m",N+1,"laptop → splitter → processors")}
+  else add("Aansturing","HDMI-kabel 2 m",1,"laptop → processor");
+  add("Aansturing","HDMI-kabel reserve",1,"");
+  if(o.laptop){add("Aansturing","Laptop met Resolume Arena",1,"");add("Aansturing","Laptop-lader",1,"")}
+  // stroom verdeling
+  if(pl.g16>1)add("Stroom","Stroomverdeler CEE 32A → 16A",Math.max(1,Math.ceil(pl.g16/6)),pl.g16+" groepen van 16A nodig");
+  add("Stroom","Verlengkabel 16A (regie)",1,"processor + laptop, aparte groep");
+  // reserve kabels
+  [...items.values()].filter(it=>/doorlus/.test(it.name)).forEach(it=>add("Reserve","Reserve "+it.name.replace(" kort",""),Math.max(2,Math.ceil(it.qty*0.1)),""));
+  add("Reserve","Reserve receiving card",1,"");
+  // klein materiaal
+  ["Gaffatape","Kabelbinders / klittenband","Kabelmatten / kabelbrug","Waterpas + rolmaat","Ladder / steiger","Accuschroevendraaier + bits","Multimeter / spanningstester","Hijsbanden / handschoenen"].forEach(x=>add("Klein materiaal",x,1,""));
+  try{const A=PRICE&&PRICE.AV;if(A){A.kit.forEach(k=>add(k.grp,k.name,k.qty,k.note));if(A.kw>0)add("Stroom","16A-groep voor licht/geluid/camera",Math.max(1,Math.ceil(A.kw/2.9)),"ca. "+fmt(A.kw,1)+" kW extra")}}catch(e){}
+  const order=["Panelen","Data","Stroom","Aansturing","Constructie","Geluid","Licht","Camera","Reserve","Klein materiaal"];
+  return [...items.values()].sort((a,b)=>order.indexOf(a.grp)-order.indexOf(b.grp));
+}
+var START={bl:"links onder",tl:"links boven",br:"rechts onder",tr:"rechts boven"};
+function buildSteps(){
+  const o=kitOpts(),pl=PLAN||buildPlan(),S=[];
+  S.push({t:"Voorbereiding",l:[
+    "Controleer op locatie: "+pl.g16+"× 16A groep vrij (of "+pl.cee32+"× 32A 3-fase), totaal max "+fmt(pl.totW/1000,1)+" kW.",
+    "Controleer de ondergrond/ophangpunten en de vrije ruimte rond elk scherm.",
+    "Leg alles klaar volgens de paklijst en vink af wat mee gaat."]});
+  RS.forEach((r,i)=>{
+    const nm=r.w.wName||"Scherm "+(i+1),per=powPer(r,o),order=chainOrder(r.nx,r.ny,r.w),ch=Math.ceil(r.n/per);
+    const L=[CONSTR_HOW[r.w.constr]||""];
+    if(r.lift)L.push("Onderkant scherm op "+fmt(r.lift,2)+" m, bovenkant op "+fmt(r.lift+r.H,2)+" m.");
+    L.push("Plaats "+r.n+" panelen ("+r.p.name+", "+r.p.w+"×"+r.p.h+" mm) in een raster van "+r.nx+" breed × "+r.ny+" hoog"+(r.masked?", volgens de tekening (vrije vorm, lege vakken overslaan)":"")+".");
+    L.push("Zet de panelen strak tegen elkaar en vergrendel alle snelsluitingen. Controleer of het scherm vlak en waterpas is.");
+    L.push("Data: begin "+START[r.w.cStart]+", "+(r.w.cDir==="v"?"per kolom":"per rij")+", "+(r.w.cPat==="s"?"zigzag":"steeds terug naar de start")+". Volg de nummers op de tekening.");
+    const units=pl.units.filter(u=>u.items.some(it=>it.wi===i));
+    units.forEach(u=>u.items.filter(it=>it.wi===i).forEach(it=>L.push("   • "+PROCS[u.pk].name.replace("NovaStar ","")+" poort "+it.port+" → paneel "+it.from+(it.to!==it.from?", doorlussen t/m paneel "+it.to:""))));
+    L.push("Stroom: "+ch+" stroomketting"+(ch>1?"s":"")+" van max "+per+" panelen, in dezelfde volgorde als de data:");
+    for(let c=0;c<ch;c++)L.push("   • Voeding "+(c+1)+" → paneel "+(c*per+1)+(Math.min((c+1)*per,r.n)!==c*per+1?" t/m "+Math.min((c+1)*per,r.n):""));
+    S.push({t:nm+" opbouwen",l:L});
+  });
+  const N=pl.units.length;
+  S.push({t:"Aansturing aansluiten",l:[
+    "Zet de processor(s) en laptop op de regieplek, op een aparte stroomgroep.",
+    N>1?"Laptop HDMI-uit → HDMI-splitter → één HDMI-kabel naar elke processor ("+pl.units.map(u=>PROCS[u.pk].name.replace("NovaStar ","")).join(", ")+").":"Laptop HDMI-uit → HDMI-in van de "+PROCS[pl.units[0].pk].name+".",
+    "Sluit de lange UTP-kabels aan op de poorten zoals hierboven per scherm staat.",
+    "Zet pas stroom op de panelen als alle data- en stroomkabels vastzitten. Zet daarna de processor aan."]});
+  S.push({t:"Instellen",l:[
+    ...groupList().map(g=>"Groep "+g.k+" ("+g.names.join(" + ")+"): samen op "+g.proc+", Resolume-canvas naast elkaar "+g.RX+"×"+g.RY+" px."),
+    ...RS.map((r,i)=>"In NovaLCT / processor: "+(r.w.wName||"Scherm "+(i+1))+" = "+r.nx+"×"+r.ny+" receiving cards van "+r.p.px+"×"+r.p.py+" px, totaal "+r.RX+"×"+r.RY+" px."),
+    "Laptop: stel de HDMI-uitgang in op 1920×1080 60 Hz (of hoger als de processor dat aankan).",
+    "Resolume Arena: Output → Advanced Output, maak per scherm een slice met de juiste resolutie en positie.",
+    "Helderheid: binnen ca. 30–50%, buiten overdag 80–100%."]});
+  try{const A=PRICE&&PRICE.AV;if(A)A.steps.forEach(x=>S.push(x))}catch(e){}
+  S.push({t:"Testen",l:[
+    "Zet een testbeeld aan (wit, rood, groen, blauw, raster) via de processor.",
+    "Controleer elk paneel: geen dode pixels, geen kleurverschil, geen knipperen.",
+    "Controleer of alle kabels netjes vastzitten en afgeplakt zijn (gaffa / kabelmatten).",
+    "Speel echte content af en laat de klant het scherm goedkeuren."]});
+  S.push({t:"Afbouw",l:["Content stoppen, processor uit, daarna stroom van de panelen.","Kabels loskoppelen en oprollen, panelen per stuk in de flightcases.","Constructie in omgekeerde volgorde afbouwen. Paklijst nalopen: alles terug?"]});
+  return S;
+}
+function renderKit(){
+  const kit=buildKit(),steps=buildSteps();let g="",h="";
+  kit.forEach(it=>{if(it.grp!==g){g=it.grp;h+=`<tr class="kg"><td colspan="3">${esc(g)}</td></tr>`}
+    h+=`<tr><td class="kq">${it.qty}×</td><td>${esc(it.name)}</td><td class="kn">${esc(it.note)}</td></tr>`});
+  $("kit").innerHTML=`<table class="ktab">${h}</table>`;
+  $("steps").innerHTML=steps.map((s,i)=>`<div class="stp"><b>${i+1}. ${esc(s.t)}</b><ul>${s.l.map(x=>`<li${x.startsWith("   •")?' class="sub"':""}>${esc(x.replace(/^\s+•\s*/,""))}</li>`).join("")}</ul></div>`).join("");
+}
+function kitText(){
+  const kit=buildKit();let g="",t="";
+  kit.forEach(it=>{if(it.grp!==g){g=it.grp;t+="\n"+g+":\n"}t+="  "+it.qty+"× "+it.name+(it.note?" ("+it.note+")":"")+"\n"});
+  return t+"\nOpbouw:\n"+buildSteps().map((s,i)=>(i+1)+". "+s.t+"\n"+s.l.map(x=>x.startsWith("   •")?"   - "+x.replace(/^\s+•\s*/,""):"   "+x).join("\n")).join("\n");
+}
+async function makeCrewPdf(){
+  if(!window.jspdf){toast("PDF-module niet geladen");return null}
+  const {jsPDF}=window.jspdf,d=new jsPDF({unit:"mm",format:"a4"}),num=nr();
+  const T=v=>Array.isArray(v)?v.map(T):String(v).replace(/≈ ?/g,"ca. ").replace(/²/g,"2").replace(/[—–]/g,"-").replace(/→/g,"->").replace(/×/g,"x").replace(/•/g,"-").replace(/[^\x00-\xff€]/g,"");
+  const _t=d.text.bind(d);d.text=(v,...a)=>_t(T(v),...a);
+  const blue=[43,92,255],ink=[20,26,36],mut=[93,104,120];
+  const head=()=>{d.setFillColor(...blue);d.rect(0,0,210,4,"F")};
+  let y=0;const need=h=>{if(y+h>282){d.addPage();head();y=16}};
+  head();
+  const logo=await logoData();if(logo)d.addImage(logo,"PNG",15,9,60,60*LOGO_R);
+  d.setFont("helvetica","bold");d.setFontSize(18);d.setTextColor(...ink);d.text("Opbouw & paklijst",15,logo?27:20);
+  d.setFont("helvetica","normal");d.setFontSize(9);d.setTextColor(...mut);
+  d.text("Opdracht "+num+"  ·  "+[$("kNaam").value||$("kBedrijf").value,$("kTel").value].filter(Boolean).join("  ·  "),15,logo?33:27);
+  d.text([$("kDatum").value?"Datum: "+dNL($("kDatum").value):"",$("kLoc").value?"Locatie: "+$("kLoc").value:"",[$("kAdres").value,$("kPlaats").value].filter(Boolean).join(", ")].filter(Boolean),195,14,{align:"right"});
+  y=logo?42:36;
+  // paklijst
+  d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Paklijst",15,y);y+=6;
+  let g="";
+  buildKit().forEach(it=>{
+    if(it.grp!==g){g=it.grp;need(12);y+=2;d.setFont("helvetica","bold");d.setFontSize(9);d.setTextColor(...blue);d.text(g.toUpperCase(),15,y);y+=5}
+    need(6);d.setFont("helvetica","normal");d.setFontSize(10);d.setTextColor(...ink);
+    d.setDrawColor(150,160,175);d.rect(15,y-3.4,3.6,3.6);
+    d.text(it.qty+"x",22,y);d.text(it.name,34,y);if(it.note){d.setFontSize(8.5);d.setTextColor(...mut);d.text(it.note,195,y,{align:"right"})}
+    y+=5.4;
+  });
+  // tekeningen
+  for(let i=0;i<RS.length;i++){const r=RS[i];need(96);y+=4;
+    d.setFont("helvetica","bold");d.setFontSize(12);d.setTextColor(...ink);d.text((r.w.wName||"Scherm "+(i+1))+"  -  "+r.nx+"x"+r.ny+" panelen, "+fmt(r.W,2)+" x "+fmt(r.H,2)+" m",15,y);y+=2;
+    const png=await svgPng(r);if(png){d.addImage(png,"PNG",15,y,180,84);y+=88}}
+  // schema
+  if(PLAN){const sc=drawSchema(PLAN,LIGHT);
+    const png=await new Promise(res=>{const img=new Image();img.onload=()=>{const k=3,cv=document.createElement("canvas");cv.width=sc.VW*k;cv.height=sc.H*k;const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);res(cv.toDataURL("image/png"))};img.onerror=()=>res(null);
+      img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(sc.svg.replace('style="width:100%;height:auto;display:block"','width="'+sc.VW+'" height="'+sc.H+'"'))});
+    if(png){d.addPage();head();d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Aansluitschema",15,16);let w=180,h=w*sc.H/sc.VW;if(h>255){h=255;w=h*sc.VW/sc.H}d.addImage(png,"PNG",(210-w)/2,22,w,h);y=22+h+6}}
+  // instructies
+  d.addPage();head();y=16;
+  d.setFont("helvetica","bold");d.setFontSize(13);d.setTextColor(...ink);d.text("Opbouwinstructies",15,y);y+=7;
+  buildSteps().forEach((s,i)=>{need(14);d.setFont("helvetica","bold");d.setFontSize(11);d.setTextColor(...ink);d.text((i+1)+". "+s.t,15,y);y+=5.5;
+    d.setFont("helvetica","normal");d.setFontSize(9.5);
+    s.l.forEach(x=>{const sub=x.startsWith("   •"),txt=x.replace(/^\s+•\s*/,""),lines=d.splitTextToSize(T(txt),sub?168:174);need(lines.length*4.4+1);
+      d.setTextColor(...(sub?mut:ink));d.text(sub?"-":"·",sub?24:18,y);_t(lines,sub?28:22,y);y+=lines.length*4.4+0.8});
+    y+=3});
+  const pages=d.getNumberOfPages();
+  for(let pg=1;pg<=pages;pg++){d.setPage(pg);d.setFontSize(8);d.setTextColor(...mut);d.text("Crystal Screen Events · 06 31 33 31 19 · intern document, geen prijzen",15,289);d.text(pg+"/"+pages,195,289,{align:"right"})}
+  const naam=($("kNaam").value||$("kBedrijf").value||"opdracht").replace(/[^\w\- ]+/g,"").trim().replace(/\s+/g,"-");
+  return {blob:d.output("blob"),name:`Opbouw-paklijst-${naam}-${num.replace(/[\/\\:*?"<>|]/g,"-")}.pdf`,doc:d};
+}
+$("crewPdf").onclick=async()=>{const r=await makeCrewPdf();if(r)await savePdf(r)};
+$("crewWa").onclick=()=>window.open("https://wa.me/?text="+encodeURIComponent("Opbouw "+nr()+" "+($("kLoc").value||"")+"\n"+kitText()),"_blank");
+["resv","perCase","perPow"].forEach(k=>$(k).addEventListener("input",()=>{saveForm();calc()}));
+window.KITREADY=true;calc();
+
+/* overzicht alle schermen + koppelen */
+var GCOL={A:"#2b5cff",B:"#18794e",C:"#b4540a",D:"#a3218a"};
+function groupList(){
+  const m={};RS.forEach(r=>{if(r.w.group)(m[r.w.group]=m[r.w.group]||[]).push(r)});
+  return Object.keys(m).sort().map(k=>{const rs=m[k];return {k,rs,names:rs.map(r=>r.w.wName),proc:rs[0].pr.name.replace("NovaStar ",""),ports:rs.reduce((a,r)=>a+r.ports,0),max:rs[0].pr.ports,RX:rs.reduce((a,r)=>a+r.RX,0),RY:Math.max(...rs.map(r=>r.RY)),n:rs.reduce((a,r)=>a+r.n,0),A:rs.reduce((a,r)=>a+r.A,0)}});
+}
+var OVLAST="";
+function renderOverview(){
+  const key=JSON.stringify([walls,act,OVDEL,OVDEL>=0&&Date.now()-OVT<5000,""]);if(key===OVLAST)return;OVLAST=key;
+  const cs=getComputedStyle(WRAP),PAL={};["--bg","--panel","--ink","--muted","--line","--accent","--cell","--cell-line"].forEach(k=>PAL[k]=cs.getPropertyValue(k).trim());
+  $("ovList").innerHTML=RS.map((r,i)=>{const g=r.w.group||"";
+    return `<div class="ov" aria-current="${i===act}">
+      <div class="hd"><b>${esc(r.w.wName||"Scherm "+(i+1))}</b>${g?`<span class="gtag" style="background:${GCOL[g]}">Groep ${g}</span>`:`<span class="lbl">los</span>`}</div>
+      <svg viewBox="0 0 900 420" aria-hidden="true">${draw(r,PAL)}</svg>
+      <dl><dt>Maat</dt><dd>${fmt(r.W,2)} × ${fmt(r.H,2)} m · ${fmt(r.A,1)} m²</dd>
+      <dt>Panelen</dt><dd>${r.n}× ${esc(r.p.name)}</dd>
+      <dt>Resolutie</dt><dd>${r.RX} × ${r.RY} px</dd>
+      <dt>Processor</dt><dd>${esc(r.pr.name.replace("NovaStar ",""))} · ${r.ports} poort${r.ports>1?"en":""}</dd>
+      <dt>Stroom</dt><dd>${r.g16}× 16A · ${fmt(r.pMax,1)} kW · ${fmt(r.kg)} kg</dd>
+      <dt>Constructie</dt><dd>${esc(CONSTR[r.w.constr])}</dd></dl>
+      <div class="field"><span class="lbl">Koppelen</span><select data-grp="${i}" aria-label="Koppelen">
+        <option value="">Los (eigen processor)</option>${["A","B","C","D"].map(k=>`<option value="${k}"${g===k?" selected":""}>Groep ${k}</option>`).join("")}</select></div>
+      <div class="bt"><button type="button" class="btn" data-act="edit" data-i="${i}">Wijzig</button><button type="button" class="btn ghost" data-act="dup" data-i="${i}">Dupliceer</button><button type="button" class="btn ${OVDEL===i&&Date.now()-OVT<5000?"danger":"ghost"}" data-act="del" data-i="${i}">${OVDEL===i&&Date.now()-OVT<5000?"Ja, weg":"Verwijder"}</button></div>
+    </div>`}).join("");
+  const gl=groupList();
+  $("groups").innerHTML=gl.map(g=>`<div class="grp"><span class="gtag" style="background:${GCOL[g.k]}">Groep ${g.k}</span><span>${esc(g.names.join(" + "))} · <b>${esc(g.proc)}</b> ${g.ports}/${g.max} poorten${g.ports>g.max?' <b style="color:var(--warn)">te veel!</b>':""} · ${g.RX}×${g.RY} px · ${g.n} pan.</span></div>`).join("");
+}
+var OVDEL=-1,OVT=0;
+$("ovList").addEventListener("change",e=>{const s=e.target.closest("[data-grp]");if(!s)return;walls[+s.dataset.grp].group=s.value;saveWalls();calc();toast(s.value?"Gekoppeld aan groep "+s.value:"Scherm staat los")});
+$("ovList").addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b)return;const i=+b.dataset.i,a=b.dataset.act;
+  if(a==="edit"){act=i;saveWalls();loadWall();renderPanels();calc();SH.querySelector(".grid").scrollIntoView({behavior:"smooth"})}
+  if(a==="dup"){const c=JSON.parse(JSON.stringify(walls[i]));c.wName=(c.wName||"Scherm")+" (kopie)";walls.splice(i+1,0,c);act=i+1;saveWalls();loadWall();renderPanels();calc();toast("Scherm gedupliceerd")}
+  if(a==="del"){
+    if(OVDEL===i&&Date.now()-OVT<5000){const nm=walls[i].wName;removeWall(i);OVDEL=-1;toast(nm+" verwijderd")}
+    else{OVDEL=i;OVT=Date.now();renderOverview();toast("Tik op 'Ja, weg' om "+(walls[i].wName||"dit scherm")+" te verwijderen");setTimeout(renderOverview,5100)}}
+});
+$("ovAdd").onclick=()=>addWall(false);
+window.OVREADY=true;calc();
+/* beeldverhouding */
+var RATIOS={"16:9":16/9,"16:10":16/10,"4:3":4/3,"21:9":21/9,"32:9":32/9,"2:1":2,"1:1":1,"9:16":9/16};
+function renderRatios(){const cur=W_().ratio||"free";
+  $("ratios").innerHTML=[...Object.keys(RATIOS),"free"].map(k=>`<button type="button" class="chip" data-r="${k}" aria-pressed="${cur===k}">${k==="free"?"Vrij":k}</button>`).join("");}
+$("ratios").addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(!b)return;W_().ratio=b.dataset.r==="free"?"":b.dataset.r;saveWalls();calc();
+  toast(b.dataset.r==="free"?"Vrije maat: stel breed en hoog zelf in":"Verhouding "+b.dataset.r+": kies de breedte, de hoogte gaat automatisch")});
+function ratioUI(r){
+  const w=r.w,RT=RATIOS[w.ratio];renderRatios();
+  $("ny").disabled=!!RT&&w.method!=="m";$("mh").disabled=!!RT&&w.method==="m";
+  if(RT&&w.method!=="m"){$("ny").value=r.ny;w.ny=r.ny}
+  if(RT&&w.method==="m"){$("mh").value=(w.mw/RT).toFixed(2)}
+  const act_=r.RX/r.RY;
+  $("ratioInfo").innerHTML=RT?`Doel <b>${w.ratio}</b> · echt <b>${ratioName(r.RX,r.RY)}</b> (${act_.toFixed(2)}:1, ${dev(act_,RT)}). ${w.method==="m"?"Hoogte":"Hoog"} wordt automatisch berekend.`:`Vrije maat · nu <b>${ratioName(r.RX,r.RY)}</b> (${act_.toFixed(2)}:1).`;
+  // tabel
+  const p=r.p,goal=RT||act_,rows=[];
+  for(let nx=1;nx<=40;nx++){const ny=Math.max(1,Math.round(nx*p.w/(goal*p.h)));if(ny>30)continue;
+    const RX=nx*p.px,RY=ny*p.py,a=RX/RY,e=Math.abs(a-goal)/goal;rows.push({nx,ny,W:nx*p.w/1000,H:ny*p.h/1000,RX,RY,a,e})}
+  if(!RT){
+    const L=Object.keys(RATIOS).map(k=>{const R=RATIOS[k],ny=Math.max(1,Math.round(r.nx*p.w/(R*p.h))),RX=r.nx*p.px,RY=ny*p.py,a=RX/RY;return {k,ny,W:r.nx*p.w/1000,H:ny*p.h/1000,RX,RY,a,e:Math.abs(a-R)/R,R}});
+    $("ratioTab").innerHTML=`<tr><th>Verhouding</th><th>Panelen</th><th>Maat (m)</th><th>Pixels</th></tr>`+L.map(x=>`<tr data-nx="${r.nx}" data-ny="${x.ny}" data-rk="${x.k}" class="${x.ny===r.ny?"cur":""}"><td class="${x.e<0.02?"good":"meh"}"><b>${x.k}</b> ${x.e<0.005?"✓":dev(x.a,x.R)}</td><td>${r.nx}×${x.ny}</td><td>${fmt(x.W,2)}×${fmt(x.H,2)}</td><td>${x.RX}×${x.RY}</td></tr>`).join("");
+    $("ratioDet").querySelector("summary").textContent="Bij "+r.nx+" panelen breed ("+fmt(r.W,2)+" m): welke hoogte per verhouding?";
+    return;
+  }
+  const pick=rows.filter(x=>x.e<0.04).slice(0,14);const list=pick.length?pick:rows.sort((a,b)=>a.e-b.e).slice(0,10).sort((a,b)=>a.nx-b.nx);
+  $("ratioTab").innerHTML=`<tr><th>Panelen</th><th>Maat (m)</th><th>Pixels</th><th>Verhouding</th></tr>`+list.map(x=>`<tr data-nx="${x.nx}" data-ny="${x.ny}" class="${x.nx===r.nx&&x.ny===r.ny?"cur":""}"><td>${x.nx}×${x.ny}</td><td>${fmt(x.W,2)}×${fmt(x.H,2)}</td><td>${x.RX}×${x.RY}</td><td class="${x.e<0.02?"good":"meh"}">${ratioName(x.RX,x.RY)} ${x.e<0.005?"✓":dev(x.a,goal)}</td></tr>`).join("");
+  $("ratioDet").querySelector("summary").textContent="Welke maat geeft "+(RT?w.ratio:"deze verhouding")+"? ("+(p.w)+"×"+p.h+" mm paneel)";
+}
+function dev(a,g){const d=(a/g-1)*100;return Math.abs(d)<0.5?"precies":(d>0?"+":"")+d.toFixed(1)+"%"}
+$("ratioTab").addEventListener("click",e=>{const tr=e.target.closest("tr[data-nx]");if(!tr)return;const w=W_();
+  w.method="cab";w.nx=+tr.dataset.nx;w.ny=+tr.dataset.ny;if(tr.dataset.rk)w.ratio=tr.dataset.rk;saveWalls();loadWall();calc();toast("Maat "+tr.dataset.nx+"×"+tr.dataset.ny+" panelen gekozen")});
+window.RATIOREADY=true;calc();
+/* licht, geluid & camera */
+var SND_TYPES={spraak:"Spraak / presentatie",muziek:"Muziek / DJ",band:"Live band"};
+var LIT_TYPES={basis:"Podiumlicht (basis)",sfeer:"Sfeerlicht (uplights)",beide:"Podium + sfeer",show:"Showlicht (moving heads)"};
+var SND_SYS={
+  spraak:[[["L-Acoustics X8",2]],[["L-Acoustics X12",2]],[["L-Acoustics X12",4]],[["L-Acoustics A10 Focus",8]]],
+  muziek:[[["L-Acoustics X8",2],["L-Acoustics KS21 sub",1]],[["L-Acoustics X12",2],["L-Acoustics KS21 sub",2]],[["L-Acoustics A15 Focus",4],["L-Acoustics KS21 sub",4]],[["L-Acoustics A15 Focus",8],["L-Acoustics KS28 sub",4]]],
+  band:[[["L-Acoustics X12",2],["L-Acoustics KS21 sub",2]],[["L-Acoustics A15 Focus",4],["L-Acoustics KS21 sub",4]],[["L-Acoustics A15 Focus",8],["L-Acoustics KS28 sub",4]],[["L-Acoustics A15 Focus",12],["L-Acoustics KS28 sub",6]]]};
+var SND_PRICE={spraak:[150,250,450,900],muziek:[250,450,900,1800],band:[450,900,1600,2800]};
+var TIER_TXT=["tot 100 pers.","tot 300 pers.","tot 800 pers.","800+ pers."];
+function numOr(id,def){const v=$(id).value;return v===""||v==null?def:Math.max(0,+v||0)}
+function avCalc(){
+  const P=Math.max(0,+$("avPers").value||0),out=$("avEnv").value==="buiten",H=Math.max(1,+$("avHours").value||8);
+  const R={lines:[],staff:[],kit:[],steps:[],sum:[],kw:0};
+  const kit=(grp,name,qty,note)=>{if(qty>0)R.kit.push({grp,name,qty,note:note||""})};
+  // geluid
+  if($("sndOn").checked){
+    const ty=$("sndType").value;let t=P<=100?0:P<=300?1:P<=800?2:3;if(out)t=Math.min(3,t+1);
+    const sys=SND_SYS[ty][t],mics=numOr("sndMics",{spraak:2,muziek:1,band:4}[ty]),mons=numOr("sndMon",{spraak:0,muziek:1,band:4}[ty]);
+    sys.forEach(([n,q])=>kit("Geluid",n,q,/sub/.test(n)?"sub":"top/hoofd"));
+    if(mons)kit("Geluid","L-Acoustics X12 monitor (wedge)",mons,ty==="muziek"?"DJ-monitor":"podium");
+    const ch=sys.reduce((a,[n,q])=>a+q,0)+mons,amp=t>=3?"L-Acoustics LA12X versterker":"L-Acoustics LA4X versterker",na=Math.ceil(ch/4);
+    kit("Geluid",amp,na,"4 kanalen per versterker");
+    kit("Geluid",ty==="spraak"?"Digitale mengtafel (compact)":"Digitale mengtafel + stagebox",1,"");
+    if(mics)kit("Geluid","Draadloze microfoon",mics,"+ reservebatterijen");
+    const tops=sys.filter(([n])=>/X8|X12/.test(n)).reduce((a,[n,q])=>a+q,0),arr=sys.filter(([n])=>/A1|K2/.test(n)).reduce((a,[n,q])=>a+q,0);
+    if(tops)kit("Geluid","Speakerstatief / afstandsbuis",tops,"");
+    if(arr)kit("Geluid","Fly-bar / stack-frame",2,"links + rechts");
+    kit("Geluid","Speakerkabel (NL4)",ch+2,"incl. reserve");kit("Geluid","XLR-kabel",mics+mons+6,"");
+    kit("Geluid","Stroomkabel 16A versterkers",na,"");
+    if(ty==="band")kit("Geluid","DI-box",4,"");
+    R.kw+=na*1.5;
+    const adv=SND_PRICE[ty][t]+mics*25+mons*35,pr=$("sndPrice").value===""?adv:+$("sndPrice").value;
+    R.lines.push(["Geluid L-Acoustics: "+SND_TYPES[ty]+", "+P+" pers."+(out?" (buiten)":""),pr,"eq"]);
+    R.sum.push("Geluid: L-Acoustics "+sys.map(([n,q])=>q+"× "+n.replace("L-Acoustics ","")).join(" + ")+(mons?" + "+mons+"× monitor":"")+(mics?", "+mics+" draadloze microfoon"+(mics>1?"s":""):""));
+    R.staff.push([ty==="band"?2:1,"Geluidstechnicus",45]);
+    R.steps.push({t:"Geluid opbouwen",l:[
+      "Plaats het hoofdsysteem links en rechts naast het podium/scherm, iets voor de voorkant van het podium.",
+      sys.some(([n])=>/A1/.test(n))?"Bouw per kant een stack of hang een array aan de fly-bar; richt het onderste kastje op de achterste rij publiek.":"Zet de tops op statieven, onderkant ca. 2 m hoog, licht naar het publiek gericht.",
+      sys.some(([n])=>/KS/.test(n))?"Subs op de vloer onder of naast de tops, symmetrisch links/rechts.":"",
+      "Versterkers ("+na+"× "+amp.replace("L-Acoustics ","")+") achter het podium, op een eigen 16A-groep.",
+      "Mengtafel op de regieplek, midden in de zaal. Microfoons labelen en testen.",
+      P>800&&out?"Bij veel publiek buiten: overweeg delay-speakers halverwege het veld.":"",
+      "Soundcheck: eerst roze ruis/muziek op laag volume, dan microfoons, dan op niveau."].filter(Boolean)});
+  }
+  // licht
+  if($("litOn").checked){
+    const ty=$("litType").value,up=numOr("litUp",Math.min(40,Math.max(6,Math.ceil(P/25)))),mh=numOr("litMH",P>300?8:4),haze=$("litHaze").checked;
+    let adv=0;
+    if(ty!=="sfeer"){kit("Licht","LED PAR",ty==="show"?8:4,"podium");kit("Licht","Profielspot",2,"spreker / front");kit("Licht","Lichtstatief / T-bar",2,"");adv+=150}
+    if(ty==="sfeer"||ty==="beide"){kit("Licht","Accu LED uplight",up,"draadloos DMX");adv+=up*12.5}
+    if(ty==="show"){kit("Licht","Moving head",mh,"");adv+=300+mh*40}
+    if(haze){kit("Licht","Hazer + vloeistof",1,"");adv+=50}
+    if(ty!=="sfeer")kit("Licht",ty==="show"?"Lichttafel (bv. ChamSys / grandMA)":"DMX-controller",1,"");
+    kit("Licht","DMX-kabel",ty==="sfeer"?1:(ty==="show"?8+mh:8),"");kit("Licht","Stroomkabel / powerCON",ty==="sfeer"?1:6,"");
+    R.kw+=(ty==="sfeer"?0.2:1)+(ty==="show"?mh*0.4:0);
+    const pr=$("litPrice").value===""?adv:+$("litPrice").value;
+    R.lines.push(["Licht: "+LIT_TYPES[ty]+(haze?" + hazer":""),pr,"eq"]);
+    R.sum.push("Licht: "+LIT_TYPES[ty]+(ty==="sfeer"||ty==="beide"?", "+up+" uplights":"")+(ty==="show"?", "+mh+" moving heads":"")+(haze?", hazer":""));
+    if(ty!=="sfeer")R.staff.push([1,"Lichttechnicus",45]);
+    R.steps.push({t:"Licht opbouwen",l:[
+      ty!=="sfeer"?"Zet de statieven/T-bars links en rechts van het podium. PAR's op het podium, profielspots op de spreker-positie.":"",
+      ty==="sfeer"||ty==="beide"?"Zet "+up+" uplights langs de wanden/pilaren, gelijk verdeeld. Laad de accu's vooraf volledig op.":"",
+      ty==="show"?"Hang of zet "+mh+" moving heads symmetrisch; adresseer ze op DMX en test alle bewegingen.":"",
+      "Let op: licht niet recht op het LED-scherm richten, dat geeft vale kleuren.",
+      haze?"Hazer laag zetten en melden bij de locatie (rookmelders!).":"",
+      "Lichttest met alle scènes vóór de deuren opengaan."].filter(Boolean)});
+  }
+  // camera
+  if($("camOn").checked){
+    const n=Math.max(1,+$("camN").value||1),men=numOr("camMen",n),st=$("camStream").checked;
+    kit("Camera","Camera (videocamera met SDI-uit)",n,"");kit("Camera","Camerastatief met fluid head",n,"");
+    kit("Camera","SDI-kabel 50 m",n,"camera → regie");kit("Camera","Video-mixer (bv. Blackmagic ATEM)",1,"");
+    kit("Camera","Regiemonitor",1,"");kit("Camera","HDMI-kabel mixer → LED-processor/laptop",1,"");
+    if(n>1)kit("Camera","Intercom-set",n+1,"cameramensen + regie");
+    if(st){kit("Camera","Streaming-encoder / laptop",1,"");kit("Camera","Internet: vaste kabel of 4G/5G-router",1,"min. 10 Mbit upload")}
+    R.kw+=0.5+n*0.1;
+    const adv=n*150+75+(st?150:0),pr=$("camPrice").value===""?adv:+$("camPrice").value;
+    R.lines.push(["Live camera: "+n+" camera"+(n>1?"'s":"")+(st?" + livestream":""),pr,"eq"]);
+    R.sum.push("Camera: "+n+" camera"+(n>1?"'s":"")+" live op het scherm"+(st?" + livestream":"")+", "+men+" cameraman/-vrouw");
+    if(men)R.staff.push([men,"Cameraman/-vrouw",45]);
+    if(n>1||st)R.staff.push([1,"Beeldregisseur",55]);
+    R.steps.push({t:"Camera & live beeld",l:[
+      "Zet "+n+" camera"+(n>1?"'s":"")+" op: 1 vast in de zaal (totaal), "+(n>1?"de rest op het podium/de spreker.":"gericht op podium/spreker."),
+      "SDI-kabels naar de regie, in de video-mixer (ATEM). Mixer-uitgang via HDMI naar de laptop (Resolume, als live-input) of direct naar de LED-processor.",
+      "Zet in Resolume de camera als live-input op een laag, zodat je kunt wisselen tussen content en live beeld.",
+      n>1?"Intercom testen: regie ↔ cameramensen.":"",
+      st?"Livestream: encoder koppelen, stream-sleutel invullen en vooraf een test-stream doen.":"",
+      "Let op vertraging: check of beeld en geluid synchroon lopen op het scherm."].filter(Boolean)});
+  }
+  // personeel
+  const sp=$("avStaffPrice").value;
+  const staffAdv=R.staff.reduce((a,[q,n,r])=>a+q*r*H,0);
+  if(R.staff.length){R.lines.push(["Personeel: "+R.staff.map(([q,n])=>q+"× "+n.toLowerCase()).join(", ")+" ("+H+" u)",sp===""?staffAdv:+sp,"staff"]);
+    R.sum.push("Personeel: "+R.staff.map(([q,n])=>q+"× "+n).join(", ")+", "+H+" uur")}
+  R.P=P;R.out=out;R.H=H;
+  return R;
+}
+function renderAV(R){
+  const adv=[];const sP=$("sndOn").checked,lP=$("litOn").checked,cP=$("camOn").checked;
+  $("sndBox").hidden=!sP;$("litBox").hidden=!lP;$("camBox").hidden=!cP;
+  $("avSum").innerHTML=R.sum.length?R.sum.map(x=>`<li>${esc(x)}</li>`).join(""):'<li class="note">Nog niets aangezet. Zet hieronder geluid, licht of camera aan.</li>';
+  // adviesprijzen als placeholder
+  const pr={};R.lines.forEach(l=>{if(/^Geluid/.test(l[0]))pr.snd=l[1];if(/^Licht/.test(l[0]))pr.lit=l[1];if(/^Live camera/.test(l[0]))pr.cam=l[1];if(/^Personeel/.test(l[0]))pr.st=l[1]});
+  [["sndPrice","snd"],["litPrice","lit"],["camPrice","cam"],["avStaffPrice","st"]].forEach(([id,k])=>{if($(id).value==="")$(id).placeholder=pr[k]!=null?"advies € "+fmt(pr[k]):"advies"});
+  $("camMen").placeholder=String(Math.max(1,+$("camN").value||1));
+}
+
+["avEnv","sndType","litType"].forEach(k=>$(k).addEventListener("change",()=>{saveForm();calc()}));
+window.AVREADY=true;calc();
+/* offertenummer wijzigen */
+function nrSettingsUI(){$("nrPre").value=nrPre();$("nrNext").value=store.get(nrKey(),0)+1;$("nrEx").textContent=nextNr()}
+$("oNr").addEventListener("change",()=>{
+  const v=$("oNr").value.trim();if(!v){$("oNr").value=nr();return}
+  const dup=JOBS.find(j=>j.nr===v&&(!CUR||j.id!==CUR.id));
+  if(CUR){CUR.nr=v;store.set("cse_cur",CUR)}else NRCUSTOM=v===nextNr()?null:v;
+  calc();toast((dup?"Let op: "+v+" is al gebruikt bij "+dup.klant+". ":"Offertenummer: "+v+". ")+"Tik Opslaan om te bewaren.");
+});
+$("nrPre").addEventListener("change",()=>{store.set("cse_nr_pre",$("nrPre").value||"CSE-{jaar}-");nrSettingsUI();calc();toast("Nummering aangepast")});
+$("nrNext").addEventListener("change",()=>{const n=Math.max(1,parseInt($("nrNext").value)||1);store.set(nrKey(),n-1);nrSettingsUI();calc();toast("Volgend nummer: "+nextNr())});
+nrSettingsUI();calc();
+
+
+
+/* pagina's */
+var LWVIEW="calc";
+function route(){const inst=LWVIEW==="inst";$("viewCalc").hidden=inst;$("viewInst").hidden=!inst;
+  $("navCalc").setAttribute("aria-current",inst?"false":"page");$("navInst").setAttribute("aria-current",inst?"page":"false");
+  if(inst)calc();try{HOST.scrollIntoView({block:"start"})}catch(e){}}
+$("navCalc").addEventListener("click",e=>{e.preventDefault();LWVIEW="calc";route()});
+$("navInst").addEventListener("click",e=>{e.preventDefault();LWVIEW="inst";route()});
+route();
+
+
+
+/* aansluitschema */
+function buildPlan(){
+  const units=[];
+  RS.forEach((r,wi)=>{
+    for(let q=0;q<r.ports;q++){
+      const bk=r.w.group?"G"+r.w.group:"P";let u=units.filter(x=>x.pk===r.pk&&x.b===bk).find(x=>x.used<PROCS[x.pk].ports);
+      if(!u){u={b:bk,pk:r.pk,no:units.filter(x=>x.pk===r.pk).length+1,used:0,items:[]};units.push(u)}
+      u.used++;u.items.push({wi,q,port:u.used,from:q*r.per+1,to:Math.min((q+1)*r.per,r.n)});
+    }
+  });
+  const totW=RS.reduce((a,r)=>a+r.n*r.p.max,0);
+  return {units,totW,g16:Math.ceil(totW/2944),cee32:Math.ceil(totW/22080)};
+}
+function esc(t){return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+function cut(t,n){t=String(t);return t.length>n?t.slice(0,n-1)+"…":t}
+function drawSchema(pl,pal){
+  const cs=getComputedStyle(WRAP),c=k=>pal?pal[k]:cs.getPropertyValue(k).trim();
+  const ink=c("--ink"),mut=c("--muted"),ln=c("--line"),ac=c("--accent"),pn=pal?"#ffffff":c("--panel"),dark=c("--bg").startsWith("#0");
+  const VW=520,F='font-family="JetBrains Mono,monospace"',FD='font-family="Archivo,Helvetica,Arial,sans-serif"';
+  const box=(x,y,w,h,fill,stroke)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/>`;
+  const txt=(x,y,t,o)=>`<text x="${x}" y="${y}" ${o&&o.d?FD:F} font-size="${o&&o.s||11}" ${o&&o.b?'font-weight="700"':''} fill="${o&&o.c||ink}" text-anchor="${o&&o.a||"middle"}">${esc(t)}</text>`;
+  const arrow=(x1,y1,x2,y2,col,lab)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2-6}" stroke="${col}" stroke-width="1.6"/><path d="M${x2-4} ${y2-7} L${x2} ${y2} L${x2+4} ${y2-7}Z" fill="${col}"/>`+(lab?txt(x2+6,(y1+y2)/2+4,lab,{s:9.5,c:mut,a:"start"}):"");
+  let o="",y=14;const N=pl.units.length;
+  // bron
+  o+=box(VW/2-130,y,260,46,pn,ink)+txt(VW/2,y+20,"Laptop / mediaserver",{d:1,b:1,s:13})+txt(VW/2,y+36,"Resolume Arena · HDMI-uitgang",{s:10,c:mut});
+  y+=46;
+  if(N>1){o+=arrow(VW/2,y,VW/2,y+26,ac,"HDMI");y+=26;o+=box(VW/2-110,y,220,34,pn,ac)+txt(VW/2,y+21,"HDMI-splitter 1 → "+N,{b:1,s:11.5,c:ac});y+=34}
+  const top=y+30,cw=(VW-20)/Math.max(1,N);
+  let maxY=top;
+  pl.units.forEach((u,ui)=>{
+    const cx=10+cw*ui+cw/2,bw=Math.min(cw-12,230),pr=PROCS[u.pk];
+    o+=`<path d="M${VW/2} ${y} V${y+14} H${cx} V${top-6}" fill="none" stroke="${ac}" stroke-width="1.6"/><path d="M${cx-4} ${top-7} L${cx} ${top} L${cx+4} ${top-7}Z" fill="${ac}"/>`;
+    if(N===1)o+=txt(cx+6,y+18,"HDMI",{s:9.5,c:mut,a:"start"});
+    let yy=top;
+    o+=box(cx-bw/2,yy,bw,48,dark&&!pal?"#1d2a4d":"#e6ecff",ac);
+    o+=txt(cx,yy+19,cut(pr.name.replace("NovaStar ","")+(PROCS[u.pk]&&pl.units.filter(x=>x.pk===u.pk).length>1?" #"+u.no:""),Math.floor(bw/7)),{d:1,b:1,s:12.5});
+    o+=txt(cx,yy+36,u.used+" van "+pr.ports+" poorten",{s:10,c:mut});
+    yy+=48;
+    // per scherm in deze unit
+    const byW={};u.items.forEach(it=>{(byW[it.wi]=byW[it.wi]||[]).push(it)});
+    Object.keys(byW).forEach(wi=>{
+      const r=RS[wi],its=byW[wi],lines=Math.min(its.length,8)+(its.length>8?1:0);
+      const p1=its[0].port,p2=its[its.length-1].port;
+      o+=arrow(cx,yy,cx,yy+28,ink,"UTP poort "+(p1===p2?p1:p1+"–"+p2));yy+=28;
+      const bh=40+lines*14+(r.masked?14:0);
+      o+=box(cx-bw/2,yy,bw,bh,pn,ink);
+      o+=txt(cx,yy+17,cut(r.w.wName||"Scherm "+(+wi+1),Math.floor(bw/7.5)),{d:1,b:1,s:12});
+      o+=txt(cx,yy+32,fmt(r.W,1)+"×"+fmt(r.H,1)+" m · "+r.n+" pan.",{s:9.5,c:mut});
+      let ly=yy+48;
+      if(r.masked){o+=txt(cx,ly,"vrije vorm",{s:9.5,c:mut});ly+=14}
+      its.slice(0,8).forEach(it=>{const col=`hsl(${HUES[it.q%HUES.length]} 75% ${dark&&!pal?65:40}%)`;
+        o+=`<rect x="${cx-bw/2+10}" y="${ly-9}" width="10" height="10" rx="2" fill="${col}"/>`+txt(cx-bw/2+26,ly,cut("P"+it.port+" → paneel "+(it.from===it.to?it.from:it.from+"–"+it.to),Math.floor((bw-30)/6.3)),{s:10,a:"start"});ly+=14});
+      if(its.length>8){o+=txt(cx,ly,"+ "+(its.length-8)+" poorten meer",{s:9.5,c:mut});}
+      yy+=bh;
+    });
+    maxY=Math.max(maxY,yy);
+  });
+  // stroom
+  y=maxY+28;
+  o+=`<line x1="10" y1="${y-12}" x2="${VW-10}" y2="${y-12}" stroke="${ln}" stroke-dasharray="4 4"/>`;
+  o+=txt(10,y+6,"Stroom",{d:1,b:1,s:13,a:"start"});y+=16;
+  RS.forEach((r,i)=>{o+=txt(10,y+12,cut((r.w.wName||"Scherm "+(i+1)),22),{s:10.5,a:"start"})+txt(VW-10,y+12,r.g16+"× 16A · max "+fmt(r.pMax,1)+" kW",{s:10.5,a:"end"});y+=17});
+  o+=`<line x1="10" y1="${y+4}" x2="${VW-10}" y2="${y+4}" stroke="${ln}"/>`;y+=8;
+  o+=txt(10,y+13,"Totaal",{b:1,s:11,a:"start"})+txt(VW-10,y+13,fmt(pl.totW/1000,1)+" kW · "+pl.g16+"× 16A of "+pl.cee32+"× 32A 3-fase",{b:1,s:10.5,a:"end"});
+  y+=24;
+  o+=txt(10,y+10,"Processor en laptop op een aparte groep. Max ca. 2,9 kW per 16A-groep.",{s:9.5,c:mut,a:"start"});
+  const H=y+22;
+  return {svg:`<svg viewBox="0 0 ${VW} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Aansluitschema" style="width:100%;height:auto;display:block">${o}</svg>`,H,VW};
+}
+function schemaText(pl){
+  return pl.units.map(u=>{const pr=PROCS[u.pk],byW={};u.items.forEach(it=>{(byW[it.wi]=byW[it.wi]||[]).push(it)});
+    return pr.name+(pl.units.filter(x=>x.pk===u.pk).length>1?" #"+u.no:"")+": "+Object.keys(byW).map(wi=>{const a=byW[wi];return "poort "+a[0].port+(a.length>1?"–"+a[a.length-1].port:"")+" → "+(RS[wi].w.wName||"Scherm "+(+wi+1))}).join(", ")}).join("\n");
+}
+
+/* zelf tekenen + draaien */
+let drawMode=false,paintVal=null,lastK=null;
+function setDraw(on){drawMode=on;$("draw").classList.toggle("drawing",on);$("drawHint").hidden=!on;$("drawBtn").textContent=on?"Klaar met tekenen":"Zelf tekenen";if(on)$("draw").scrollIntoView({behavior:"smooth",block:"center"})}
+$("drawBtn").onclick=()=>setDraw(!drawMode);
+$("fillAll").onclick=()=>{W_().mask=[];saveWalls();calc();toast("Alle panelen teruggezet")};
+function cellAt(ev){const svg=$("draw"),g=GEO;if(!g)return null;const pt=svg.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;const q=pt.matrixTransform(svg.getScreenCTM().inverse());
+  const i=Math.floor((q.x-g.x0)/g.cw),j=Math.floor((q.y-g.wy)/g.ch);return(i>=0&&j>=0&&i<g.nx&&j<g.ny)?i+","+j:null}
+function paint(k){const m=new Set(W_().mask||[]);if(paintVal==="remove")m.add(k);else m.delete(k);W_().mask=[...m];saveWalls();calc();lastK=k}
+let tapStart=null;
+$("draw").addEventListener("pointerdown",e=>{if(!drawMode){const k=cellAt(e);tapStart=k?{k,x:e.clientX,y:e.clientY}:null;return}const k=cellAt(e);if(!k)return;e.preventDefault();
+  try{$("draw").setPointerCapture(e.pointerId)}catch(_){}
+  paintVal=(W_().mask||[]).includes(k)?"add":"remove";paint(k)});
+$("draw").addEventListener("pointermove",e=>{if(!drawMode||!paintVal)return;const k=cellAt(e);if(k&&k!==lastK)paint(k)});
+$("draw").addEventListener("pointerup",e=>{
+  if(drawMode||!tapStart)return;
+  if(Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)<10&&cellAt(e)===tapStart.k){paintVal=(W_().mask||[]).includes(tapStart.k)?"add":"remove";paint(tapStart.k);paintVal=null;lastK=null}
+  tapStart=null});
+["pointercancel"].forEach(t=>$("draw").addEventListener(t,()=>{tapStart=null}));
+if(!window.PointerEvent){$("draw").addEventListener("click",e=>{const k=cellAt(e);if(!k)return;paintVal=(W_().mask||[]).includes(k)?"add":"remove";paint(k);paintVal=null;lastK=null})}
+["pointerup","pointercancel","pointerleave"].forEach(t=>$("draw").addEventListener(t,()=>{paintVal=null;lastK=null}));
+$("turnBtn").onclick=()=>{
+  const w=W_(),r=RS[act];
+  w.method="cab";w.nx=r.ny;w.ny=r.nx;[w.mw,w.mh]=[w.mh,w.mw];
+  w.rot=w.rot==="1"?"0":"1";
+  w.mask=(w.mask||[]).map(k=>{const[i,j]=k.split(",").map(Number);return j+","+(r.nx-1-i)});
+  saveWalls();loadWall();calc();toast("Scherm 90° gedraaid");
+};
+
+
+
+/* ===================== koppeling calculator <-> app ===================== */
+function isoPlus(d,n){const x=new Date(d+"T12:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)}
+function periode(){const s=$("kDatum").value;if(!s)return{};const days=Math.max(1,+$("days").value||1);let e=$("kEind").value;if(!e||e<s)e=isoPlus(s,days-1);return{start:s,eind:e}}
+function m2PerType(){const m={indoor:0,outdoor:0};RS.forEach(r=>{m[String(r.p.type).toLowerCase()==="outdoor"?"outdoor":"indoor"]+=r.A});m.indoor=Math.round(m.indoor*100)/100;m.outdoor=Math.round(m.outdoor*100)/100;return m}
+function lkSave(){store.set("cse_link",LINK)}
+function setKMsg(t,cls){const e=$("kMsg");e.textContent=t||"";e.className=cls||""}
+function apiStatus(){try{return LINK?window.CSE_API.status(LINK):null}catch(e){return null}}
+
+function renderKoppel(){
+  const P=periode(),m=m2PerType(),excl=LINK&&LINK.boekingen?Object.values(LINK.boekingen).filter(Boolean):[];
+  let h="";
+  ["indoor","outdoor"].forEach(t=>{if(!m[t])return;const nm=t==="indoor"?"Indoor":"Outdoor";
+    if(!P.start){h+=`<div><span>${nm}: ${fmt(m[t],2)} m² nodig</span><span>kies een datum</span></div>`;return}
+    let v=null;try{v=window.CSE_API.vrij(t,P.start,P.eind,excl)}catch(e){}
+    if(v==null)return;const ok=m[t]<=v+0.001;
+    h+=`<div class="${ok?"ok":"bad"}"><span>${nm}: ${fmt(m[t],2)} m² nodig</span><span>${ok?"✓ ":"✗ "}${fmt(v,2)} van ${fmt(window.CSE_API.totaal(t),0)} m² vrij</span></div>`});
+  if(P.start&&P.eind!==P.start)h+=`<div><span>Periode</span><span>${dNL(P.start)} t/m ${dNL(P.eind)}</span></div>`;
+  $("kAvail").innerHTML=h;
+  const st=apiStatus(),b=[];
+  if(st){
+    ["indoor","outdoor"].forEach(t=>{const x=st.boekingen[t];if(x&&x.status!=="geannuleerd")b.push(`<button type="button" class="btn ghost" data-open="boeking" data-id="${x.id}">Boeking ${t} · ${x.status}</button>`)});
+    if(st.offerte)b.push(`<button type="button" class="btn ghost" data-open="offerte" data-id="${st.offerte.id}">Offerte ${esc(st.offerte.nummer)}</button>`);
+    if(st.werkbon)b.push(`<button type="button" class="btn ghost" data-open="werkbon" data-id="${st.werkbon.id}">Werkbon ${esc(st.werkbon.nummer)}</button>`);
+    if(st.klant)b.push(`<button type="button" class="btn ghost" data-open="klant" data-id="${st.klant.id}">Klant: ${esc(st.klant.naam)}</button>`);
+  }
+  $("kLinks").innerHTML=b.join("");
+  const heeftB=st&&(st.boekingen.indoor||st.boekingen.outdoor);
+  $("kOff").textContent=st&&st.offerte?"Offerte bijwerken":"Maak offerte";
+  $("kPush").textContent=heeftB?"Bijwerken + reservering":"Offerte + reservering";
+  $("lkTitle").textContent=st&&st.offerte?"Offerte "+st.offerte.nummer:"Nieuwe berekening";
+  $("lkInfo").textContent=st&&st.offerte?("Status: "+st.offerte.status+(st.klant?" · "+st.klant.naam:"")+(heeftB?" · met reservering":"")+". Wijzigingen? Druk op 'Offerte bijwerken'."):"Nog geen offerte gemaakt. Vul de klant in en druk op 'Maak offerte'.";
+  $("oldCard").hidden=!JOBS.length;
+}
+
+function svgJpg(r){return new Promise(res=>{
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="1200" height="560"><rect width="900" height="420" fill="#fff"/>${draw(r,LIGHT)}</svg>`;
+  const img=new Image();img.onload=()=>{const cv=document.createElement("canvas");cv.width=1200;cv.height=560;const c=cv.getContext("2d");c.fillStyle="#fff";c.fillRect(0,0,1200,560);c.drawImage(img,0,0);res(cv.toDataURL("image/jpeg",0.82))};
+  img.onerror=()=>res(null);img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)})}
+function techRegels(r){const w=r.w,p=r.p,D={v:"verticaal",h:"horizontaal"},S={bl:"links onder",tl:"links boven",br:"rechts onder",tr:"rechts boven"};
+  return [p.name+" ("+p.type+"), pitch "+fmt(r.pitch,2)+" mm",
+   "Maat "+fmt(r.W,2)+" × "+fmt(r.H,2)+" m · "+fmt(r.A,2)+" m² · "+r.n+" panelen ("+r.nx+" × "+r.ny+(r.masked?", vrije vorm":"")+")",
+   "Resolutie "+r.RX+" × "+r.RY+" px ("+ratioName(r.RX,r.RY)+")",
+   "Constructie: "+CONSTR[w.constr]+(r.lift?", onderkant op "+fmt(r.lift,2)+" m, bovenkant "+fmt(r.lift+r.H,2)+" m":""),
+   "Bekabeling: "+D[w.cDir]+", start "+S[w.cStart]+", "+(w.cPat==="s"?"zigzag":"terug naar start")+", "+r.per+" panelen per poort → "+r.ports+" datapoort"+(r.ports>1?"en":""),
+   "Processor: "+(r.units>1?r.units+"× ":"")+r.pr.name+(w.group?" (groep "+w.group+")":""),
+   "Stroom: gem. "+fmt(r.pAvg,2)+" kW / max "+fmt(r.pMax,2)+" kW ("+fmt(r.amp,1)+" A) · "+r.g16+"× 16A groep"+(r.g16>3?" of 32A 3-fase":""),
+   "Gewicht: ca. "+fmt(r.kg)+" kg · afstand regie "+fmt(+w.dist||0)+" m"]}
+function lwSnapshot(){return {v:2,saved:new Date().toISOString(),act,walls:JSON.parse(JSON.stringify(walls)),form:snapshot()}}
+
+async function pushNaarSysteem(alleenOff){
+  const P=periode(),m=m2PerType();
+  if(!alleenOff&&!P.start){setKMsg("Vul eerst 'Datum evenement' in bij Klant & datum.","bad");$("kDatum").focus();return}
+  if(!$("kNaam").value.trim()&&!$("kBedrijf").value.trim()&&!$("kPick").value){setKMsg("Vul een naam of bedrijf in, of kies een bestaande klant.","bad");$("kNaam").focus();return}
+  if(!PRICE||!PRICE.R||!PRICE.R.length){setKMsg("Er staan nog geen prijsregels in de calculator.","bad");return}
+  $("kPush").disabled=true;$("kOff").disabled=true;setKMsg("Bezig met opslaan…");
+  try{
+    const tek=[];for(const r of RS){const t=await svgJpg(r);if(t)tek.push(t)}
+    const tot=m.indoor+m.outdoor||1,days=Math.max(1,+$("days").value||1);
+    const pitches=[...new Set(RS.map(r=>{const x=String(r.p.name).match(/P\d+(?:[.,]\d+)?/i);return x?x[0].toUpperCase():"P"+fmt(r.pitch,2)}))].join(" / ");
+    let kit="";try{let g="";buildKit().forEach(it=>{if(it.grp!==g){g=it.grp;kit+="\n"+g+":\n"}kit+="  "+it.qty+"× "+it.name+(it.note?" ("+it.note+")":"")+"\n"})}catch(e){}
+    let sch="";try{sch=PLAN?schemaText(PLAN):""}catch(e){}
+    const beschr=RS.map((r,i)=>"— "+(r.w.wName||"Scherm "+(i+1))+" —\n"+techRegels(r).join("\n")).join("\n\n")
+      +(P.start?"\n\nPeriode: "+dNL(P.start)+(P.eind!==P.start?" t/m "+dNL(P.eind):"")+" ("+days+" dag"+(days>1?"en":"")+")":"")
+      +(sch?"\n\nAansluiting:\n"+sch:"")+(PRICE.AV&&PRICE.AV.sum.length?"\n\nLicht, geluid & camera:\n"+PRICE.AV.sum.map(x=>"- "+x).join("\n"):"")
+      +(kit?"\n\nPAKLIJST"+kit:"");
+    const spec=RS.map((r,i)=>(r.w.wName||"Scherm "+(i+1))+": "+specLines(r).map(l=>l[0]+" "+l[1]).join(" · ")).join("\n");
+    const av=PRICE.AV&&PRICE.AV.sum.length?"\n\nLicht, geluid & camera ("+PRICE.AV.P+" personen, "+(PRICE.AV.out?"buiten":"binnen")+"):\n"+PRICE.AV.sum.map(x=>"- "+x).join("\n"):"";
+    const kop=[P.start?"Datum: "+dNL(P.start)+(P.eind!==P.start?" t/m "+dNL(P.eind):""):"",$("kLoc").value.trim()?"Locatie: "+$("kLoc").value.trim():"",$("kEvent").value.trim()?"Evenement: "+$("kEvent").value.trim():""].filter(Boolean).join(" · ");
+    const r0=RS[0],bd=!!$("kBedrijf").value.trim();
+    const res=await window.CSE_API.opslaan({
+      alleenOfferte:!!alleenOff,links:LINK,klantId:$("kPick").value||null,
+      klant:{naam:(bd?$("kBedrijf").value:$("kNaam").value).trim(),contact:bd?$("kNaam").value.trim():"",telefoon:$("kTel").value.trim(),email:$("kMail").value.trim(),
+        straat:$("kAdres").value.trim(),postcode:$("kPc").value.trim(),plaats:$("kPlaats").value.trim()},
+      start:P.start,eind:P.eind,evenement:$("kEvent").value.trim(),locatie:$("kLoc").value.trim(),
+      notities:"Aangemaakt met de LED-wall calculator. "+RS.length+" scherm"+(RS.length>1?"en":"")+": "+RS.map(r=>fmt(r.W,2)+"×"+fmt(r.H,2)+" m").join(", "),
+      m2:m,huur:{indoor:PRICE.sub*m.indoor/tot,outdoor:PRICE.sub*m.outdoor/tot},
+      regels:PRICE.R,btw:21,opmerking:(kop?kop+"\n\n":"")+"Specificatie:\n"+spec+av+"\n\nStroomvoorziening en vrije opbouwruimte op locatie door opdrachtgever.",
+      ledwall:lwSnapshot(),tekeningen:tek,
+      werkbon:{breedte:RS.length===1?Math.round(r0.W*100)/100:"",hoogte:RS.length===1?Math.round(r0.H*100)/100:"",pitch:pitches,aantal:RS.length,beschrijving:beschr,bedrag:Math.round(PRICE.sub*100)/100,tekeningen:tek}
+    });
+    if(!res||!res.ok){setKMsg((res&&res.msg)||"Opslaan lukte niet.","bad");return}
+    LINK=res.links;lkSave();
+    if(res.links&&res.links.klantId){fillPick();$("kPick").value=res.links.klantId}
+    saveForm();setKMsg(res.msg,"ok");renderKoppel();
+    if(res.links&&res.links.offerteId){try{window.CSE_API.open("offerte",res.links.offerteId)}catch(e){}}
+  }catch(e){console.error(e);setKMsg("Fout bij opslaan: "+(e&&e.message||e),"bad")}
+  finally{$("kPush").disabled=false;$("kOff").disabled=false}
+}
+
+function fillPick(){
+  const sel=$("kPick"),cur=sel.value||(store.get("cse_form",{}).kPick||"");
+  let ks=[];try{ks=window.CSE_API.klanten()}catch(e){}
+  sel.innerHTML='<option value="">— Nieuwe klant —</option>'+ks.map(k=>`<option value="${esc(k.id)}">${esc(k.naam||"—")}${k.plaats?" · "+esc(k.plaats):""}</option>`).join("");
+  if(cur&&ks.some(k=>k.id===cur))sel.value=cur;
+}
+function vulKlant(k){
+  if(k.contact){$("kNaam").value=k.contact;$("kBedrijf").value=k.naam||""}else{$("kNaam").value=k.naam||"";$("kBedrijf").value=""}
+  $("kAdres").value=k.straat||"";$("kPc").value=k.postcode||"";$("kPlaats").value=k.plaats||"";$("kMail").value=k.email||"";$("kTel").value=k.telefoon||"";
+}
+$("kPick").addEventListener("change",()=>{const id=$("kPick").value;if(!id){saveForm();return}
+  const k=(window.CSE_API.klanten()||[]).find(x=>x.id===id);if(k)vulKlant(k);saveForm();calc()});
+$("kOff").onclick=()=>pushNaarSysteem(true);
+$("kPush").onclick=()=>pushNaarSysteem(false);
+$("kLinks").addEventListener("click",e=>{const b=e.target.closest("[data-open]");if(b)window.CSE_API.open(b.dataset.open,b.dataset.id)});
+function leegBerekening(){
+  walls=[newWall(1)];act=0;saveWalls();KF.forEach(k=>$(k).value="");saveForm();CUR=null;LINK=null;lkSave();
+  store.set("cse_cur",null);setKMsg("");loadWall();renderPanels();calc();
+}
+$("lkNew").onclick=()=>{if(!confirm("Nieuwe berekening starten?\n\nIs de huidige al een offerte, dan blijft die gewoon bewaard bij Offertes (knop 'LED-wall tekening')."))return;leegBerekening();toast("Nieuwe berekening gestart");try{HOST.scrollIntoView({block:"start"})}catch(e){}};
+/* oude losse opdrachten: openen zonder eigen nummer, koppeling meenemen als die er was */
+const _openJob=openJob;
+openJob=function(id){const j=JOBS.find(x=>x.id===id);_openJob(id);LINK=j&&j.links?j.links:null;lkSave();setKMsg("Oude opdracht geopend. Druk op 'Maak offerte' om hem in je offertes te zetten.","ok");calc()};
+
+/* van buitenaf (app) */
+function show(){
+  fillPick();
+  try{if(Array.isArray(state.lwPanels)){if(JSON.stringify(state.lwPanels)!==JSON.stringify(custom)){custom=state.lwPanels.slice();store.set("cse_panels",custom);renderPanels()}}
+      else if(custom.length)PANELSYNC(custom)}catch(e){}
+  loadWall();renderPanels();calc();
+}
+function openOfferte(off){
+  const L=off.ledwall;if(!L||!Array.isArray(L.walls)||!L.walls.length){toast("Deze offerte heeft geen LED-wall tekening");return false}
+  walls=JSON.parse(JSON.stringify(L.walls));act=Math.min(L.act||0,walls.length-1);saveWalls();
+  const f=L.form||{};[...KF,...PF].forEach(k=>{if(k in f)$(k).value=(f[k]==null?"":f[k])});SW.forEach(k=>{if(k in f)$(k).checked=f[k]});
+  LINK={...(L.links||{}),offerteId:off.id};lkSave();CUR=null;store.set("cse_cur",null);
+  fillPick();if(LINK.klantId)$("kPick").value=LINK.klantId;saveForm();
+  setKMsg("Offerte "+(off.nummer||"")+" geopend in de calculator.","ok");
+  loadWall();renderPanels();calc();return true;
+}
+window.LWKOPPEL=true;renderKoppel();
+return {show,openOfferte,leeg:leegBerekening};
+
+})(); }catch(e){ console.error('LED-wall calculator kon niet starten',e); LW=null; }
 
 /* ---------- INIT ---------- */
 function setDbStatus(){

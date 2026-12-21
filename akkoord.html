@@ -104,6 +104,8 @@ function toonOfferte(){
           ${rijen||'<tr><td>—</td><td></td><td></td><td></td></tr>'}
         </table>
         <div class="tot"><span>Totaal incl. ${pct}% btw</span><span>${eur(tot)}</span></div>
+        ${(offerte.tekeningen||[]).length?`<div style="padding:4px 18px 16px"><div class="k" style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px;font-weight:600;margin:6px 0 8px">Tekening</div>${offerte.tekeningen.map(t=>`<img src="${t}" alt="Tekening LED-wall" style="display:block;width:100%;border:1px solid var(--border);border-radius:8px;margin-bottom:10px">`).join('')}</div>`:''}
+        ${offerte.opmerking?`<div style="padding:0 18px 16px;font-size:12.5px;color:var(--muted);line-height:1.5">${esc(offerte.opmerking).replace(/\n/g,'<br>')}</div>`:''}
       </div>
       <div class="aanbet"><b>Aanbetaling €500:</b> Voor reservering vragen wij een aanbetaling van €500. Zodra u akkoord geeft ontvangt u hiervoor automatisch een factuur. Zonder aanbetaling kunnen wij de datum helaas niet reserveren. Het restbedrag dient uiterlijk 1 dag vóór het event op onze rekening te staan.</div>
       <div class="fld">
